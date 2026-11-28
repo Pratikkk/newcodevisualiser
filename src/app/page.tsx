@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compileAndTrace, CompileResult } from "@/lib/interpreter";
+import { aiTraceToResult } from "@/lib/ai-trace";
 import { SAMPLES } from "@/lib/samples";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
 import { CodeEditor } from "@/components/visualizer/CodeEditor";
@@ -30,6 +31,8 @@ import {
   MousePointerClick,
   AlertTriangle,
   Code2,
+  Loader2,
+  Globe,
 } from "lucide-react";
 
 const SPEEDS = [
@@ -39,31 +42,55 @@ const SPEEDS = [
   { value: "70", label: "5x" },
 ];
 
+const LANG_HINTS: Record<string, string> = {
+  javascript: "Supports let/const, if/else, while/for, functions, arrays, console.log",
+  python: "Simulated by AI: def, for/while, if/elif/else, lists, print, f-strings",
+  cpp: "Simulated by AI: main(), if/else, for/while, arrays, cout, functions",
+};
+
 export default function Home() {
-  const [code, setCode] = useState(SAMPLES[0].code);
+  const [language, setLanguage] = useState<string>("javascript");
+  const [code, setCode] = useState<string>(SAMPLES[0].code);
   const [result, setResult] = useState<CompileResult | null>(() => compileAndTrace(SAMPLES[0].code));
-  const [vizCode, setVizCode] = useState(SAMPLES[0].code);
+  const [vizCode, setVizCode] = useState<string>(SAMPLES[0].code);
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speedMs, setSpeedMs] = useState(420);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState("");
   const outputRef = useRef<HTMLDivElement>(null);
 
   const steps = useMemo(() => result?.steps ?? [], [result]);
   const flow = result?.flow;
   const currentStep = steps.length > 0 ? steps[Math.min(stepIdx, steps.length - 1)] : null;
 
-  const visualize = useCallback(
-    (src: string) => {
-      const res = compileAndTrace(src);
-      setResult(res);
+  const visualize = useCallback(async (src: string, lang: string) => {
+    setAnalyzing(true);
+    setAnalyzeError("");
+    setStepIdx(0);
+    setPlaying(false);
+    setSelectedNodeId(null);
+    try {
+      if (lang === "javascript") {
+        setResult(compileAndTrace(src));
+      } else {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: src, language: lang }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Analysis failed");
+        setResult(aiTraceToResult(data.trace));
+      }
       setVizCode(src);
-      setStepIdx(0);
-      setPlaying(false);
-      setSelectedNodeId(null);
-    },
-    [],
-  );
+    } catch (e) {
+      setAnalyzeError(e instanceof Error ? e.message : "Something went wrong");
+    } finally {
+      setAnalyzing(false);
+    }
+  }, []);
 
   // playback
   useEffect(() => {
@@ -138,11 +165,28 @@ export default function Home() {
   const activeLine = currentStep && currentStep.line > 0 ? currentStep.line : null;
   const parseErrorLine = result?.parseError?.line ?? null;
 
+  const langSamples = useMemo(() => SAMPLES.filter((s) => s.language === language), [language]);
+
   const loadSample = (id: string) => {
     const sample = SAMPLES.find((s) => s.id === id);
     if (!sample) return;
     setCode(sample.code);
-    visualize(sample.code);
+    if (sample.language !== language) setLanguage(sample.language);
+    visualize(sample.code, sample.language);
+  };
+
+  const changeLanguage = (lang: string) => {
+    if (lang === language) return;
+    setLanguage(lang);
+    const sample = SAMPLES.find((s) => s.language === lang);
+    if (sample) {
+      setCode(sample.code);
+      visualize(sample.code, lang);
+    } else {
+      setResult(null);
+      setPlaying(false);
+      setStepIdx(0);
+    }
   };
 
   const handleNodeClick = (nodeId: string) => {
@@ -177,7 +221,7 @@ export default function Home() {
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold text-zinc-900">Code Visualizer</h1>
             <p className="hidden truncate text-xs text-zinc-500 sm:block">
-              Watch JavaScript execute step by step on an interactive flowchart
+              Watch JavaScript, Python, and C++ execute step by step on an interactive flowchart
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
@@ -202,18 +246,30 @@ export default function Home() {
                 <Code2 className="h-4 w-4 text-emerald-600" />
                 Your code
               </CardTitle>
-              <Select onValueChange={loadSample} defaultValue={SAMPLES[0].id}>
-                <SelectTrigger className="mt-2 h-9 w-full" aria-label="Load example program">
-                  <SelectValue placeholder="Try an example..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {SAMPLES.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>
-                      {s.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <Select value={language} onValueChange={changeLanguage}>
+                  <SelectTrigger className="h-9 w-full" aria-label="Programming language">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="javascript">JavaScript</SelectItem>
+                    <SelectItem value="python">Python</SelectItem>
+                    <SelectItem value="cpp">C++</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select onValueChange={loadSample} key={language}>
+                  <SelectTrigger className="h-9 w-full" aria-label="Load example program">
+                    <SelectValue placeholder="Try an example..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {langSamples.map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </CardHeader>
             <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
               <div className="flex min-h-[260px] flex-1 flex-col">
@@ -222,7 +278,7 @@ export default function Home() {
                   onChange={setCode}
                   activeLine={activeLine}
                   errorLine={parseErrorLine}
-                  onVisualize={() => visualize(code)}
+                  onVisualize={() => visualize(code, language)}
                 />
               </div>
 
@@ -235,17 +291,33 @@ export default function Home() {
                 </div>
               )}
 
+              {analyzeError && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-700">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{analyzeError}</span>
+                </div>
+              )}
+
               <Button
-                onClick={() => visualize(code)}
+                onClick={() => visualize(code, language)}
+                disabled={analyzing}
                 className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
-                aria-label="Visualize code"
+                aria-label={language === "javascript" ? "Visualize code" : "Analyze code with AI"}
               >
-                <Sparkles className="mr-2 h-4 w-4" />
-                Visualize
+                {analyzing ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="mr-2 h-4 w-4" />
+                )}
+                {analyzing
+                  ? language === "javascript"
+                    ? "Visualizing..."
+                    : "AI is simulating..."
+                  : language === "javascript"
+                    ? "Visualize"
+                    : "Visualize with AI"}
               </Button>
-              <p className="text-center text-xs text-zinc-400">
-                Supports let/const, if/else, while/for, functions, arrays, console.log
-              </p>
+              <p className="text-center text-xs text-zinc-400">{LANG_HINTS[language]}</p>
             </CardContent>
           </Card>
 
@@ -488,6 +560,7 @@ export default function Home() {
                 <TabsContent value="ai" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
                   <AiTutorPanel
                     code={vizCode}
+                    language={language}
                     stepDesc={currentStep?.desc}
                     stepIndex={stepIdx}
                     totalSteps={Math.max(steps.length - 1, 0)}
@@ -507,7 +580,7 @@ export default function Home() {
       <footer className="mt-auto border-t border-zinc-200 bg-white">
         <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400">
           <span>Code Visualizer — interactive flowcharts + AI step explanations</span>
-          <span className="hidden sm:inline">Runs entirely in your browser. No code leaves your machine except AI prompts you request.</span>
+          <span className="hidden sm:inline">JavaScript runs in your browser. Python &amp; C++ are simulated by AI before visualizing.</span>
         </div>
       </footer>
     </div>

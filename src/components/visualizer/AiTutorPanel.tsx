@@ -16,6 +16,7 @@ interface VarSnapshot {
 
 interface Props {
   code: string;
+  language?: string;
   stepDesc?: string;
   stepIndex: number;
   totalSteps: number;
@@ -25,7 +26,7 @@ interface Props {
   output: string[];
 }
 
-export function AiTutorPanel({ code, stepDesc, stepIndex, totalSteps, nodeKind, nodeLabel, vars, output }: Props) {
+export function AiTutorPanel({ code, language = "javascript", stepDesc, stepIndex, totalSteps, nodeKind, nodeLabel, vars, output }: Props) {
   const [overview, setOverview] = useState<string>("");
   const [stepExplain, setStepExplain] = useState<string>("");
   const [loading, setLoading] = useState<"overview" | "step" | null>(null);
@@ -38,7 +39,7 @@ export function AiTutorPanel({ code, stepDesc, stepIndex, totalSteps, nodeKind, 
       const res = await fetch("/api/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, code, stepDesc, stepIndex, totalSteps, nodeKind, nodeLabel, vars, output }),
+        body: JSON.stringify({ mode, code, language, stepDesc, stepIndex, totalSteps, nodeKind, nodeLabel, vars, output }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Request failed");

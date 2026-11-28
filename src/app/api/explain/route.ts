@@ -7,6 +7,7 @@ export const maxDuration = 60;
 interface ExplainBody {
   mode: "overview" | "step";
   code: string;
+  language?: string;
   stepDesc?: string;
   stepIndex?: number;
   totalSteps?: number;
@@ -16,10 +17,11 @@ interface ExplainBody {
   output?: string[];
 }
 
-const SYSTEM_PROMPT = `You are an expert programming tutor inside an interactive code visualizer app.
-The user writes JavaScript and watches it execute step by step on a flowchart.
-Explain concepts clearly for a learner: use short paragraphs, bullet points, and concrete variable values.
-Use Markdown. Never invent variables or behavior that is not in the provided data. Keep answers under 250 words.`;
+const LANGUAGES: Record<string, string> = {
+  javascript: "JavaScript",
+  python: "Python",
+  cpp: "C++",
+};
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,13 +29,19 @@ export async function POST(req: NextRequest) {
     if (!body?.code || typeof body.code !== "string") {
       return NextResponse.json({ error: "Missing code" }, { status: 400 });
     }
+    const lang = LANGUAGES[body.language ?? "javascript"] ?? "JavaScript";
+
+    const systemPrompt = `You are an expert programming tutor inside an interactive code visualizer app.
+The user writes ${lang} and watches it execute step by step on a flowchart.
+Explain concepts clearly for a learner: use short paragraphs, bullet points, and concrete variable values.
+Use Markdown. Never invent variables or behavior that is not in the provided data. Keep answers under 250 words.`;
 
     let userContent: string;
     if (body.mode === "step") {
       userContent = [
-        "Explain ONE execution step of this program to a learner.",
+        `Explain ONE execution step of this ${lang} program to a learner.`,
         "",
-        "```javascript",
+        "```",
         body.code,
         "```",
         "",
@@ -51,14 +59,14 @@ export async function POST(req: NextRequest) {
         .join("\n");
     } else {
       userContent = [
-        "Explain this JavaScript program for a learner who is about to step through it visually.",
+        "Explain this program for a learner who is about to step through it visually.",
         "",
-        "```javascript",
+        "```",
         body.code,
         "```",
         "",
         "Cover, concisely:",
-        "1. What the program does overall (with the expected final output).",
+        `1. What the ${lang} program does overall (with the expected final output).`,
         "2. A short walkthrough of the main flow / control structures.",
         "3. One interesting thing to watch for while stepping through the visualization.",
       ].join("\n");
@@ -67,7 +75,7 @@ export async function POST(req: NextRequest) {
     const zai = await ZAI.create();
     const completion = await zai.chat.completions.create({
       messages: [
-        { role: "assistant", content: SYSTEM_PROMPT },
+        { role: "assistant", content: systemPrompt },
         { role: "user", content: userContent },
       ],
       thinking: { type: "disabled" },
