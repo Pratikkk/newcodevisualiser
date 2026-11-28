@@ -4,9 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compileAndTrace, CompileResult } from "@/lib/interpreter";
 import { aiTraceToResult } from "@/lib/ai-trace";
 import { SAMPLES } from "@/lib/samples";
+import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
 import { CodeEditor } from "@/components/visualizer/CodeEditor";
 import { AiTutorPanel } from "@/components/visualizer/AiTutorPanel";
+import { CallStackPanel } from "@/components/visualizer/CallStackPanel";
+import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
+import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
+import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
+import { QuizPanel } from "@/components/visualizer/QuizPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -32,7 +38,14 @@ import {
   AlertTriangle,
   Code2,
   Loader2,
-  Globe,
+  Target,
+  Layers,
+  Network,
+  Box,
+  ClipboardCheck,
+  Check,
+  X,
+  Flame,
 } from "lucide-react";
 
 const SPEEDS = [
@@ -59,6 +72,9 @@ export default function Home() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState("");
+  const [predictMode, setPredictMode] = useState(false);
+  const [pendingQ, setPendingQ] = useState<PredictQuestion | null>(null);
+  const [predScore, setPredScore] = useState({ correct: 0, wrong: 0, streak: 0, best: 0 });
   const outputRef = useRef<HTMLDivElement>(null);
 
   const steps = useMemo(() => result?.steps ?? [], [result]);
@@ -71,6 +87,8 @@ export default function Home() {
     setStepIdx(0);
     setPlaying(false);
     setSelectedNodeId(null);
+    setPendingQ(null);
+    setPredScore({ correct: 0, wrong: 0, streak: 0, best: 0 });
     try {
       if (lang === "javascript") {
         setResult(compileAndTrace(src));
@@ -92,9 +110,9 @@ export default function Home() {
     }
   }, []);
 
-  // playback
+  // playback (paused while a prediction is pending or predict mode is on)
   useEffect(() => {
-    if (!playing || steps.length === 0) return;
+    if (!playing || predictMode || steps.length === 0) return;
     const t = setTimeout(() => {
       if (stepIdx >= steps.length - 1) {
         setPlaying(false);
@@ -105,6 +123,42 @@ export default function Home() {
     return () => clearTimeout(t);
   }, [playing, stepIdx, steps, speedMs]);
 
+  // step-forward request: goes through the prediction gate when predict mode is on
+  const requestNext = useCallback(() => {
+    if (steps.length === 0) return;
+    const nextIdx = Math.min(stepIdx + 1, steps.length - 1);
+    if (nextIdx === stepIdx) return;
+    if (predictMode && !pendingQ) {
+      const q = makePrediction(steps, stepIdx, flow);
+      if (q) {
+        setPlaying(false);
+        setPendingQ(q);
+        return;
+      }
+    }
+    setPlaying(false);
+    setStepIdx(nextIdx);
+  }, [steps, stepIdx, flow, predictMode, pendingQ]);
+
+  const resolvePrediction = (correct: boolean) => {
+    setPredScore((s) => ({
+      correct: s.correct + (correct ? 1 : 0),
+      wrong: s.wrong + (correct ? 0 : 1),
+      streak: correct ? s.streak + 1 : 0,
+      best: Math.max(s.best, correct ? s.streak + 1 : 0),
+    }));
+    setPendingQ(null);
+    setPlaying(false);
+    setStepIdx((i) => Math.min(i + 1, steps.length - 1));
+  };
+
+  const skipPrediction = () => {
+    setPendingQ(null);
+    setPredScore((s) => ({ ...s, streak: 0 }));
+    setPlaying(false);
+    setStepIdx((i) => Math.min(i + 1, steps.length - 1));
+  };
+
   // keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -112,20 +166,20 @@ export default function Home() {
       if (tag === "TEXTAREA" || tag === "INPUT") return;
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        setPlaying(false);
-        setStepIdx((i) => Math.min(i + 1, steps.length - 1));
+        requestNext();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         setPlaying(false);
         setStepIdx((i) => Math.max(i - 1, 0));
       } else if (e.key === " ") {
         e.preventDefault();
+        if (predictMode) return;
         setPlaying((p) => !p);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [steps.length]);
+  }, [requestNext, predictMode]);
 
   const activeNodeId = useMemo(() => {
     if (!currentStep || !flow) return null;
@@ -150,6 +204,14 @@ export default function Home() {
     }
     return out;
   }, [steps, stepIdx]);
+
+  const allOutputs = useMemo(() => {
+    const out: string[] = [];
+    for (const s of steps) {
+      if (s.output) out.push(s.output);
+    }
+    return out;
+  }, [steps]);
 
   // changed variables vs previous step
   const changedNames = useMemo(() => {
@@ -343,7 +405,7 @@ export default function Home() {
                 </span>
               </div>
             </CardHeader>
-            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+            <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
               {flow && steps.length > 0 ? (
                 <>
                   <div className="min-h-[420px] flex-1 overflow-hidden rounded-lg border border-zinc-200 bg-white xl:h-auto">
@@ -409,6 +471,7 @@ export default function Home() {
                       </Button>
                       <Button
                         onClick={() => {
+                          if (predictMode) return;
                           if (atEnd) {
                             setStepIdx(0);
                             setPlaying(true);
@@ -417,7 +480,8 @@ export default function Home() {
                           }
                         }}
                         className="h-11 w-14 bg-emerald-600 text-white hover:bg-emerald-700"
-                        aria-label={playing ? "Pause" : "Play"}
+                        aria-label={predictMode ? "Play disabled in predict mode" : playing ? "Pause" : "Play"}
+                        title={predictMode ? "Playback is disabled while Predict mode is on" : undefined}
                       >
                         {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                       </Button>
@@ -425,10 +489,7 @@ export default function Home() {
                         variant="outline"
                         size="icon"
                         className="h-11 w-11"
-                        onClick={() => {
-                          setPlaying(false);
-                          setStepIdx((i) => Math.min(i + 1, steps.length - 1));
-                        }}
+                        onClick={requestNext}
                         disabled={atEnd}
                         aria-label="Next step"
                       >
@@ -467,12 +528,57 @@ export default function Home() {
                         ))}
                       </SelectContent>
                     </Select>
+
+                    {/* predict mode toggle + score */}
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant={predictMode ? "default" : "outline"}
+                        onClick={() => {
+                          setPredictMode((m) => !m);
+                          setPendingQ(null);
+                        }}
+                        className={`h-11 ${predictMode ? "bg-violet-600 text-white hover:bg-violet-700" : ""}`}
+                        aria-pressed={predictMode}
+                        title="Guess what happens next before each step"
+                      >
+                        <Target className="h-4 w-4" />
+                        <span className="ml-1.5 hidden sm:inline">Predict</span>
+                      </Button>
+                      {predictMode && (predScore.correct > 0 || predScore.wrong > 0) && (
+                        <div className="flex items-center gap-1.5 text-xs text-zinc-500" aria-label="Prediction score">
+                          <span className="flex items-center gap-0.5 text-emerald-600">
+                            <Check className="h-3.5 w-3.5" />
+                            {predScore.correct}
+                          </span>
+                          <span className="flex items-center gap-0.5 text-rose-500">
+                            <X className="h-3.5 w-3.5" />
+                            {predScore.wrong}
+                          </span>
+                          {predScore.streak >= 2 && (
+                            <span className="flex items-center gap-0.5 text-amber-600">
+                              <Flame className="h-3.5 w-3.5" />
+                              {predScore.streak}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </>
               ) : (
                 <div className="flex min-h-[420px] flex-1 items-center justify-center rounded-lg border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-400">
                   Press Visualize to generate the flowchart
                 </div>
+              )}
+
+              {/* prediction overlay covers the flowchart + controls */}
+              {pendingQ && (
+                <PredictionOverlay
+                  question={pendingQ}
+                  stepDesc={steps[Math.min(stepIdx + 1, steps.length - 1)]?.desc ?? ""}
+                  onResult={resolvePrediction}
+                  onSkip={skipPrediction}
+                />
               )}
             </CardContent>
           </Card>
@@ -481,18 +587,34 @@ export default function Home() {
           <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-7.5rem)]">
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs defaultValue="vars" className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="grid w-full grid-cols-3">
-                  <TabsTrigger value="vars" className="gap-1.5">
+                <TabsList className="grid w-full grid-cols-4">
+                  <TabsTrigger value="vars" className="gap-1 px-1">
                     <Table2 className="h-3.5 w-3.5" />
-                    Variables
+                    <span className="text-[11px]">Vars</span>
                   </TabsTrigger>
-                  <TabsTrigger value="console" className="gap-1.5">
+                  <TabsTrigger value="console" className="gap-1 px-1">
                     <Terminal className="h-3.5 w-3.5" />
-                    Console
+                    <span className="text-[11px]">Output</span>
                   </TabsTrigger>
-                  <TabsTrigger value="ai" className="gap-1.5">
+                  <TabsTrigger value="memory" className="gap-1 px-1">
+                    <Box className="h-3.5 w-3.5" />
+                    <span className="text-[11px]">Memory</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="stack" className="gap-1 px-1">
+                    <Layers className="h-3.5 w-3.5" />
+                    <span className="text-[11px]">Stack</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="tree" className="gap-1 px-1">
+                    <Network className="h-3.5 w-3.5" />
+                    <span className="text-[11px]">Tree</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="quiz" className="gap-1 px-1">
+                    <ClipboardCheck className="h-3.5 w-3.5" />
+                    <span className="text-[11px]">Quiz</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="ai" className="gap-1 px-1">
                     <Sparkles className="h-3.5 w-3.5" />
-                    AI Tutor
+                    <span className="text-[11px]">AI Tutor</span>
                   </TabsTrigger>
                 </TabsList>
 
@@ -557,6 +679,26 @@ export default function Home() {
                   </div>
                 </TabsContent>
 
+                <TabsContent value="memory" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <MemoryPanel
+                    vars={currentStep?.vars ?? []}
+                    changedNames={changedNames}
+                    prevVars={stepIdx > 0 ? steps[stepIdx - 1]?.vars : undefined}
+                  />
+                </TabsContent>
+
+                <TabsContent value="stack" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <CallStackPanel frames={currentStep?.stack} />
+                </TabsContent>
+
+                <TabsContent value="tree" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <RecursionTreePanel calls={result?.calls} stepIdx={stepIdx} />
+                </TabsContent>
+
+                <TabsContent value="quiz" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <QuizPanel key={vizCode} code={vizCode} language={language} output={allOutputs} />
+                </TabsContent>
+
                 <TabsContent value="ai" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
                   <AiTutorPanel
                     code={vizCode}
@@ -579,7 +721,7 @@ export default function Home() {
       {/* sticky footer */}
       <footer className="mt-auto border-t border-zinc-200 bg-white">
         <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400">
-          <span>Code Visualizer — interactive flowcharts + AI step explanations</span>
+          <span>Code Visualizer — step-through flowcharts, call stacks, memory views, predictions &amp; AI tutoring</span>
           <span className="hidden sm:inline">JavaScript runs in your browser. Python &amp; C++ are simulated by AI before visualizing.</span>
         </div>
       </footer>

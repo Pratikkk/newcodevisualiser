@@ -13,6 +13,8 @@ import {
   ROW_H,
   COL_W,
   ExecStep,
+  StackFrame,
+  CallNode,
 } from "@/lib/interpreter";
 
 export interface AiNode {
@@ -172,6 +174,9 @@ export function aiTraceToResult(trace: AiTraceJson): CompileResult {
     };
   }
 
+  // derive call stacks + call tree heuristically from step descriptions and sections
+  const calls = deriveCalls(steps, nodes);
+
   const flow: Flowchart = {
     nodes,
     edges,
@@ -181,5 +186,94 @@ export function aiTraceToResult(trace: AiTraceJson): CompileResult {
     mainStartId,
   };
 
-  return { flow, steps };
+  return { flow, steps, calls };
+}
+
+/**
+ * Heuristically derive per-step call stacks and a call tree from an AI trace.
+ * The AI prompt requires each function to live in its own "fn:<name>" section,
+ * and call sites to appear as "call <name>(args)" labels/descriptions, so we can
+ * reconstruct when frames are entered and exited.
+ */
+function deriveCalls(steps: ExecStep[], nodes: Map<string, FlowNode>): CallNode[] {
+  const calls: CallNode[] = [];
+  const open: CallNode[] = [];
+  const stack: StackFrame[] = [];
+  let pending: { fn: string; args: string } | null = null;
+  let lastSec = "main";
+  let lastReturn: string | null = null;
+
+  const sectionOf = (i: number): string => nodes.get(steps[i]?.nodeId ?? "")?.section ?? "main";
+
+  const pushFrame = (fn: string, args: string, i: number) => {
+    const cn: CallNode = {
+      id: calls.length,
+      parentId: open.length > 0 ? open[open.length - 1].id : null,
+      fn,
+      args,
+      ret: null,
+      enterStep: i,
+      exitStep: null,
+    };
+    calls.push(cn);
+    open.push(cn);
+    stack.push({ fn, args });
+    lastReturn = null;
+  };
+
+  const popFrame = (i: number) => {
+    const cn = open.pop();
+    stack.pop();
+    if (cn) {
+      cn.ret = lastReturn;
+      cn.exitStep = i;
+    }
+    lastReturn = null;
+  };
+
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    const node = nodes.get(s.nodeId);
+    const sec = node?.section ?? "main";
+
+    if (open.length > 0 && /^return\b/.test(s.desc)) {
+      lastReturn = s.desc.slice(7).trim();
+    }
+
+    // detect a call: either an explicit "call name(args)" or a bare "name(...)" right
+    // before entering the callee's section. Skip enter/exit/define/return markers.
+    const callRe = /(?:^|[\s>])call\s+([\w$]+)\s*\((.*)\)\s*;?$/;
+    const explicit =
+      callRe.exec(s.desc) ?? (node?.label ? callRe.exec(node.label) : null);
+    const bare =
+      !explicit && !/^(?:enter|exit|define|return)\b/.test(s.desc.trim()) && sectionOf(i + 1).startsWith("fn:")
+        ? /^(?:[\s>])?([\w$]+)\s*\(.*\)\s*;?$/.exec(s.desc.trim())
+        : null;
+    const cm = explicit ?? bare;
+    if (cm) {
+      const fn = cm[1];
+      const args = (cm[2] ?? "").trim();
+      if (sectionOf(i + 1) === `fn:${fn}`) {
+        pushFrame(fn, args, i);
+        pending = null;
+      } else {
+        pending = { fn, args };
+      }
+    } else if (sec.startsWith("fn:") && sec !== lastSec && (stack.length === 0 || stack[stack.length - 1].fn !== sec.slice(3))) {
+      pushFrame(sec.slice(3), pending?.fn === sec.slice(3) ? pending.args : "", i);
+      pending = null;
+    }
+
+    // pops: the function-section end node, or any jump back out of a function section
+    if (stack.length > 0 && node?.kind === "end" && sec.startsWith("fn:")) {
+      popFrame(i);
+    } else if (stack.length > 0 && !sec.startsWith("fn:") && lastSec.startsWith("fn:")) {
+      popFrame(i);
+    }
+
+    lastSec = sec;
+    s.stack = stack.length > 0 ? [...stack] : undefined;
+  }
+
+  return calls;
 }

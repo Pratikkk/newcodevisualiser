@@ -20,6 +20,22 @@ export interface ExecStep {
   vars: VarSnapshot[];
   output?: string;
   error?: string;
+  stack?: StackFrame[];
+}
+
+export interface StackFrame {
+  fn: string;
+  args: string;
+}
+
+export interface CallNode {
+  id: number;
+  parentId: number | null;
+  fn: string;
+  args: string;
+  ret: string | null;
+  enterStep: number;
+  exitStep: number | null;
 }
 
 export class RuntimeErrorX extends Error {
@@ -127,6 +143,7 @@ class Tracer {
   steps: ExecStep[] = [];
   out: string[] = [];
   curEnv: Env;
+  stack: StackFrame[] = [];
 
   constructor(env: Env) {
     this.curEnv = env;
@@ -154,7 +171,7 @@ class Tracer {
         vars.push({ name, value: formatValue(entry.value), scope: sc.label });
       }
     }
-    this.steps.push({ nodeId, desc, line, vars, output, error });
+    this.steps.push({ nodeId, desc, line, vars, output, error, stack: [...this.stack] });
   }
 }
 
@@ -164,6 +181,7 @@ export interface TraceResult {
   steps: ExecStep[];
   error?: string;
   errorLine?: number;
+  calls: CallNode[];
 }
 
 const MATH_FNS: Record<string, (...args: number[]) => number> = {
@@ -183,6 +201,8 @@ class Interpreter {
   meta: FlowMeta;
   depth = 0;
   nodeHint = "";
+  calls: CallNode[] = [];
+  private openCallIds: number[] = [];
 
   constructor(meta: FlowMeta) {
     this.meta = meta;
@@ -225,7 +245,7 @@ class Interpreter {
     };
     this.tracer.steps.push(endStep);
 
-    return { steps: this.tracer.steps, error, errorLine };
+    return { steps: this.tracer.steps, error, errorLine, calls: this.calls };
   }
 
   execSeq(stmts: Stmt[], env: Env) {
@@ -700,11 +720,26 @@ class Interpreter {
     const prevEnv = this.tracer.curEnv;
     this.tracer.curEnv = local;
 
+    // register this call in the call tree and on the call stack
+    const callNode: CallNode = {
+      id: this.calls.length,
+      parentId: this.openCallIds.length > 0 ? this.openCallIds[this.openCallIds.length - 1] : null,
+      fn: name,
+      args: paramList,
+      ret: null,
+      enterStep: -1,
+      exitStep: null,
+    };
+    this.calls.push(callNode);
+    this.openCallIds.push(callNode.id);
+    this.tracer.stack.push({ fn: name, args: paramList });
+
     this.depth++;
     const fnMeta = this.meta.get(decl);
     try {
       if (fnMeta?.fnStart) {
         this.tracer.push(fnMeta.fnStart, `enter ${name}(${paramList})`, decl.line);
+        callNode.enterStep = this.tracer.steps.length - 1;
       }
       let result: unknown = undefined;
       try {
@@ -718,10 +753,14 @@ class Interpreter {
       }
       if (fnMeta?.fnEnd) {
         this.tracer.push(fnMeta.fnEnd, `exit ${name} → ${formatValue(result)}`, decl.line);
+        callNode.ret = formatValue(result);
+        callNode.exitStep = this.tracer.steps.length - 1;
       }
       return result;
     } finally {
       this.depth--;
+      this.tracer.stack.pop();
+      this.openCallIds.pop();
       this.tracer.curEnv = prevEnv;
     }
   }

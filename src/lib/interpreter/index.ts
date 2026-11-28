@@ -4,13 +4,14 @@ export * from "./interpreter";
 
 import { parseCode, Program, SyntaxErrorX } from "./parser";
 import { buildFlowchart, Flowchart, FlowMeta, StmtMeta } from "./flowchart";
-import { traceProgram, ExecStep, TraceResult } from "./interpreter";
+import { traceProgram, ExecStep, TraceResult, CallNode } from "./interpreter";
 
 export interface CompileResult {
   program?: Program;
   flow?: Flowchart;
   meta?: FlowMeta;
   steps?: ExecStep[];
+  calls?: CallNode[];
   parseError?: { message: string; line: number };
   runtimeError?: { message: string; line: number };
 }
@@ -33,6 +34,7 @@ export function compileAndTrace(src: string): CompileResult {
     flow,
     meta,
     steps: trace.steps,
+    calls: trace.calls,
     runtimeError: trace.error ? { message: trace.error, line: trace.errorLine ?? 0 } : undefined,
   };
 }
