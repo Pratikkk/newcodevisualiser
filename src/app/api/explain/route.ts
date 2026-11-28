@@ -1,0 +1,85 @@
+import { NextRequest, NextResponse } from "next/server";
+import ZAI from "z-ai-web-dev-sdk";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+interface ExplainBody {
+  mode: "overview" | "step";
+  code: string;
+  stepDesc?: string;
+  stepIndex?: number;
+  totalSteps?: number;
+  nodeKind?: string;
+  nodeLabel?: string;
+  vars?: { name: string; value: string; scope: string }[];
+  output?: string[];
+}
+
+const SYSTEM_PROMPT = `You are an expert programming tutor inside an interactive code visualizer app.
+The user writes JavaScript and watches it execute step by step on a flowchart.
+Explain concepts clearly for a learner: use short paragraphs, bullet points, and concrete variable values.
+Use Markdown. Never invent variables or behavior that is not in the provided data. Keep answers under 250 words.`;
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as ExplainBody;
+    if (!body?.code || typeof body.code !== "string") {
+      return NextResponse.json({ error: "Missing code" }, { status: 400 });
+    }
+
+    let userContent: string;
+    if (body.mode === "step") {
+      userContent = [
+        "Explain ONE execution step of this program to a learner.",
+        "",
+        "```javascript",
+        body.code,
+        "```",
+        "",
+        `Current step (step ${body.stepIndex ?? "?"} of ${body.totalSteps ?? "?"}): ${body.stepDesc ?? ""}`,
+        body.nodeKind ? `Flowchart node type: ${body.nodeKind}` : "",
+        body.nodeLabel ? `Flowchart node: ${body.nodeLabel}` : "",
+        body.vars && body.vars.length > 0
+          ? `Variables right now: ${body.vars.map((v) => `${v.name}=${v.value}`).join(", ")}`
+          : "Variables right now: none",
+        body.output && body.output.length > 0 ? `Console output so far: ${body.output.join(" | ")}` : "",
+        "",
+        "Explain what happens in this step and why, referencing the actual values. Be concise.",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    } else {
+      userContent = [
+        "Explain this JavaScript program for a learner who is about to step through it visually.",
+        "",
+        "```javascript",
+        body.code,
+        "```",
+        "",
+        "Cover, concisely:",
+        "1. What the program does overall (with the expected final output).",
+        "2. A short walkthrough of the main flow / control structures.",
+        "3. One interesting thing to watch for while stepping through the visualization.",
+      ].join("\n");
+    }
+
+    const zai = await ZAI.create();
+    const completion = await zai.chat.completions.create({
+      messages: [
+        { role: "assistant", content: SYSTEM_PROMPT },
+        { role: "user", content: userContent },
+      ],
+      thinking: { type: "disabled" },
+    });
+
+    const explanation = completion.choices[0]?.message?.content;
+    if (!explanation || !explanation.trim()) {
+      return NextResponse.json({ error: "Empty response from AI" }, { status: 502 });
+    }
+    return NextResponse.json({ explanation });
+  } catch (err) {
+    console.error("explain error:", err);
+    return NextResponse.json({ error: "Failed to generate explanation. Please try again." }, { status: 500 });
+  }
+}
