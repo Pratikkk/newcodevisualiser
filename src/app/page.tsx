@@ -1061,7 +1061,15 @@ export default function Home() {
                 </TabsContent>
 
                 <TabsContent value="tree" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
-                  <RecursionTreePanel calls={result?.calls} stepIdx={stepIdx} />
+                  <RecursionTreePanel
+                    key={vizCode}
+                    calls={result?.calls}
+                    stepIdx={stepIdx}
+                    onJump={(i) => {
+                      stop();
+                      setStepIdx(i);
+                    }}
+                  />
                 </TabsContent>
 
                 <TabsContent value="quiz" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
