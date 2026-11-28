@@ -29,6 +29,7 @@ import {
   Pause,
   SkipBack,
   SkipForward,
+  ChevronsRight,
   RotateCcw,
   Workflow,
   Sparkles,
@@ -40,13 +41,36 @@ import {
   Check,
   X,
   Flame,
+  CircleDot,
+  HelpCircle,
+  Keyboard,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const SPEEDS = [
   { value: "900", label: "0.5x" },
   { value: "420", label: "1x" },
   { value: "180", label: "2x" },
   { value: "70", label: "5x" },
+];
+
+const SHORTCUTS = [
+  { keys: "Space", label: "Play / pause" },
+  { keys: "→", label: "Next step" },
+  { keys: "←", label: "Previous step" },
+  { keys: "Home", label: "Jump to first step" },
+  { keys: "End", label: "Jump to last step" },
+  { keys: "[", label: "Previous console output" },
+  { keys: "]", label: "Next console output" },
+  { keys: "B", label: "Toggle breakpoint at current line" },
+  { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
+  { keys: "?", label: "Show this help" },
 ];
 
 const LANG_HINTS: Record<string, string> = {
@@ -69,6 +93,9 @@ export default function Home() {
   const [predictMode, setPredictMode] = useState(false);
   const [pendingQ, setPendingQ] = useState<PredictQuestion | null>(null);
   const [predScore, setPredScore] = useState({ correct: 0, wrong: 0, streak: 0, best: 0 });
+  const [breakpoints, setBreakpoints] = useState<Set<number>>(new Set());
+  const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
 
   const steps = useMemo(() => result?.steps ?? [], [result]);
@@ -83,6 +110,8 @@ export default function Home() {
     setSelectedNodeId(null);
     setPendingQ(null);
     setPredScore({ correct: 0, wrong: 0, streak: 0, best: 0 });
+    setBreakpoints(new Set());
+    setPausedByBreakpoint(false);
     try {
       if (lang === "javascript") {
         setResult(compileAndTrace(src));
@@ -104,18 +133,71 @@ export default function Home() {
     }
   }, []);
 
-  // playback (paused while a prediction is pending or predict mode is on)
+  // playback (paused while a prediction is pending or predict mode is on;
+  // pauses automatically when the next step hits a breakpoint)
   useEffect(() => {
     if (!playing || predictMode || steps.length === 0) return;
     const t = setTimeout(() => {
-      if (stepIdx >= steps.length - 1) {
+      const next = Math.min(stepIdx + 1, steps.length - 1);
+      if (next === stepIdx) {
         setPlaying(false);
-      } else {
-        setStepIdx((i) => Math.min(i + 1, steps.length - 1));
+        return;
+      }
+      setStepIdx(next);
+      if (breakpoints.has(steps[next].line)) {
+        setPlaying(false);
+        setPausedByBreakpoint(true);
       }
     }, speedMs);
     return () => clearTimeout(t);
-  }, [playing, stepIdx, steps, speedMs]);
+  }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode]);
+
+  // pause playback + clear the breakpoint-hit badge (used by every manual control)
+  const stop = useCallback(() => {
+    setPlaying(false);
+    setPausedByBreakpoint(false);
+  }, []);
+
+  const toggleBreakpoint = useCallback((line: number) => {
+    if (!line || line <= 0) return;
+    setBreakpoints((prev) => {
+      const next = new Set(prev);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
+      return next;
+    });
+  }, []);
+
+  // indexes of steps that produced console output (for timeline markers + jumps)
+  const outputIdxs = useMemo(() => {
+    const idxs: number[] = [];
+    steps.forEach((s, i) => {
+      if (s.output) idxs.push(i);
+    });
+    return idxs;
+  }, [steps]);
+
+  const jumpOutput = useCallback(
+    (dir: 1 | -1) => {
+      if (steps.length === 0) return;
+      const cur = Math.min(stepIdx, steps.length - 1);
+      if (dir === 1) {
+        const next = outputIdxs.find((i) => i > cur);
+        if (next !== undefined) {
+          stop();
+          setStepIdx(next);
+        }
+      } else {
+        const before = outputIdxs.filter((i) => i < cur);
+        const prev = before[before.length - 1];
+        if (prev !== undefined) {
+          stop();
+          setStepIdx(prev);
+        }
+      }
+    },
+    [stepIdx, steps.length, outputIdxs, stop],
+  );
 
   // step-forward request: goes through the prediction gate when predict mode is on
   const requestNext = useCallback(() => {
@@ -125,14 +207,14 @@ export default function Home() {
     if (predictMode && !pendingQ) {
       const q = makePrediction(steps, stepIdx, flow);
       if (q) {
-        setPlaying(false);
+        stop();
         setPendingQ(q);
         return;
       }
     }
-    setPlaying(false);
+    stop();
     setStepIdx(nextIdx);
-  }, [steps, stepIdx, flow, predictMode, pendingQ]);
+  }, [steps, stepIdx, flow, predictMode, pendingQ, stop]);
 
   const resolvePrediction = (correct: boolean) => {
     setPredScore((s) => ({
@@ -142,14 +224,14 @@ export default function Home() {
       best: Math.max(s.best, correct ? s.streak + 1 : 0),
     }));
     setPendingQ(null);
-    setPlaying(false);
+    stop();
     setStepIdx((i) => Math.min(i + 1, steps.length - 1));
   };
 
   const skipPrediction = () => {
     setPendingQ(null);
     setPredScore((s) => ({ ...s, streak: 0 }));
-    setPlaying(false);
+    stop();
     setStepIdx((i) => Math.min(i + 1, steps.length - 1));
   };
 
@@ -163,17 +245,38 @@ export default function Home() {
         requestNext();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setPlaying(false);
+        stop();
         setStepIdx((i) => Math.max(i - 1, 0));
       } else if (e.key === " ") {
         e.preventDefault();
         if (predictMode) return;
+        setPausedByBreakpoint(false);
         setPlaying((p) => !p);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        stop();
+        setStepIdx(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        stop();
+        setStepIdx(Math.max(steps.length - 1, 0));
+      } else if (e.key === "[") {
+        e.preventDefault();
+        jumpOutput(-1);
+      } else if (e.key === "]") {
+        e.preventDefault();
+        jumpOutput(1);
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((o) => !o);
+      } else if (e.key.toLowerCase() === "b") {
+        const ln = steps[Math.min(stepIdx, steps.length - 1)]?.line;
+        if (ln && ln > 0) toggleBreakpoint(ln);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [requestNext, predictMode]);
+  }, [requestNext, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx]);
 
   const activeNodeId = useMemo(() => {
     if (!currentStep || !flow) return null;
@@ -240,7 +343,7 @@ export default function Home() {
       visualize(sample.code, lang);
     } else {
       setResult(null);
-      setPlaying(false);
+      stop();
       setStepIdx(0);
     }
   };
@@ -253,7 +356,7 @@ export default function Home() {
       return mapped === nodeId;
     });
     if (idx >= 0) {
-      setPlaying(false);
+      stop();
       setStepIdx(idx);
     }
   };
@@ -289,6 +392,18 @@ export default function Home() {
             <span className="hidden md:inline">play</span>
             <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">⌘↵</kbd>
             <span className="hidden md:inline">run</span>
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">?</kbd>
+            <span className="hidden md:inline">help</span>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-zinc-500 hover:text-zinc-800"
+              onClick={() => setShortcutsOpen(true)}
+              aria-label="Show keyboard shortcuts"
+              title="Keyboard shortcuts"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </Button>
           </div>
         </div>
       </header>
@@ -334,6 +449,8 @@ export default function Home() {
                   onChange={setCode}
                   activeLine={activeLine}
                   errorLine={parseErrorLine}
+                  breakpoints={breakpoints}
+                  onToggleBreakpoint={toggleBreakpoint}
                   onVisualize={() => visualize(code, language)}
                 />
               </div>
@@ -428,6 +545,15 @@ export default function Home() {
                       <span className="flex items-center gap-2">
                         <MousePointerClick className="h-4 w-4 shrink-0 text-emerald-600" />
                         <code className="truncate font-mono font-medium">{currentStep?.desc ?? "Ready"}</code>
+                        {pausedByBreakpoint && !playing && (
+                          <span
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                            role="status"
+                          >
+                            <CircleDot className="h-3 w-3" />
+                            breakpoint
+                          </span>
+                        )}
                         {currentStep && currentStep.line > 0 && (
                           <span className="ml-auto shrink-0 text-xs text-emerald-600/70">line {currentStep.line}</span>
                         )}
@@ -443,7 +569,7 @@ export default function Home() {
                         size="icon"
                         className="h-11 w-11"
                         onClick={() => {
-                          setPlaying(false);
+                          stop();
                           setStepIdx(0);
                         }}
                         aria-label="Reset to first step"
@@ -455,7 +581,7 @@ export default function Home() {
                         size="icon"
                         className="h-11 w-11"
                         onClick={() => {
-                          setPlaying(false);
+                          stop();
                           setStepIdx((i) => Math.max(i - 1, 0));
                         }}
                         disabled={stepIdx <= 0}
@@ -468,8 +594,10 @@ export default function Home() {
                           if (predictMode) return;
                           if (atEnd) {
                             setStepIdx(0);
+                            setPausedByBreakpoint(false);
                             setPlaying(true);
                           } else {
+                            setPausedByBreakpoint(false);
                             setPlaying((p) => !p);
                           }
                         }}
@@ -489,22 +617,64 @@ export default function Home() {
                       >
                         <SkipForward className="h-4 w-4" />
                       </Button>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="h-11 w-11"
+                        onClick={() => {
+                          stop();
+                          setStepIdx(Math.max(steps.length - 1, 0));
+                        }}
+                        disabled={atEnd}
+                        aria-label="Jump to last step"
+                        title="Jump to last step (End)"
+                      >
+                        <ChevronsRight className="h-4 w-4" />
+                      </Button>
                     </div>
 
-                    <div className="flex min-w-[140px] flex-1 items-center gap-3">
-                      <Slider
-                        value={[Math.min(stepIdx, steps.length - 1)]}
-                        max={steps.length - 1}
-                        step={1}
-                        onValueChange={(v) => {
-                          setPlaying(false);
-                          setStepIdx(v[0] ?? 0);
-                        }}
-                        aria-label="Scrub through steps"
-                      />
-                      <span className="w-20 shrink-0 text-center font-mono text-xs text-zinc-500">
-                        {Math.min(stepIdx, steps.length - 1)}/{steps.length - 1}
-                      </span>
+                    <div className="flex min-w-[140px] flex-1 flex-col gap-1.5">
+                      <div className="flex items-center gap-3">
+                        <Slider
+                          value={[Math.min(stepIdx, steps.length - 1)]}
+                          max={steps.length - 1}
+                          step={1}
+                          onValueChange={(v) => {
+                            stop();
+                            setStepIdx(v[0] ?? 0);
+                          }}
+                          aria-label="Scrub through steps"
+                        />
+                        <span className="w-20 shrink-0 text-center font-mono text-xs text-zinc-500">
+                          {Math.min(stepIdx, steps.length - 1)}/{steps.length - 1}
+                        </span>
+                      </div>
+                      {/* clickable output-event markers under the scrubber */}
+                      {steps.length > 1 && outputIdxs.length > 0 && (
+                        <div
+                          className="relative h-2.5"
+                          role="group"
+                          aria-label="Console output events on the timeline"
+                        >
+                          {outputIdxs.map((i) => (
+                            <button
+                              key={i}
+                              onClick={() => {
+                                stop();
+                                setStepIdx(i);
+                              }}
+                              className={`absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rounded-full ring-2 ring-zinc-100 transition-transform hover:scale-125 ${
+                                i <= Math.min(stepIdx, steps.length - 1)
+                                  ? "bg-emerald-500"
+                                  : "bg-zinc-300"
+                              }`}
+                              style={{ left: `${(i / (steps.length - 1)) * 100}%` }}
+                              title={steps[i].output}
+                              aria-label={`Jump to output: ${steps[i].output}`}
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <Select
@@ -690,6 +860,32 @@ export default function Home() {
           </Card>
         </div>
       </main>
+
+      {/* keyboard shortcuts dialog */}
+      <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Keyboard className="h-4 w-4 text-emerald-600" />
+              Keyboard shortcuts
+            </DialogTitle>
+            <DialogDescription>Control playback without leaving the keyboard.</DialogDescription>
+          </DialogHeader>
+          <ul className="grid gap-2 text-sm">
+            {SHORTCUTS.map((s) => (
+              <li
+                key={s.keys}
+                className="flex items-center justify-between gap-3 rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2"
+              >
+                <span className="text-zinc-600">{s.label}</span>
+                <kbd className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 font-mono text-xs text-zinc-600">
+                  {s.keys}
+                </kbd>
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
 
       {/* sticky footer */}
       <footer className="mt-auto border-t border-zinc-200 bg-white">

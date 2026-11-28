@@ -10,11 +10,22 @@ interface Props {
   readOnly?: boolean;
   onVisualize?: () => void;
   ariaLabel?: string;
+  breakpoints?: Set<number>;
+  onToggleBreakpoint?: (line: number) => void;
 }
 
 const LINE_H = 22;
 
-export function CodeEditor({ code, onChange, activeLine, errorLine, readOnly, onVisualize }: Props) {
+export function CodeEditor({
+  code,
+  onChange,
+  activeLine,
+  errorLine,
+  readOnly,
+  onVisualize,
+  breakpoints,
+  onToggleBreakpoint,
+}: Props) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const lines = code.split("\n");
@@ -25,6 +36,19 @@ export function CodeEditor({ code, onChange, activeLine, errorLine, readOnly, on
       gutterRef.current.scrollTop = taRef.current.scrollTop;
     }
   };
+
+  // auto-scroll so the active line stays visible during playback
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta || activeLine == null) return;
+    const target = (activeLine - 1) * LINE_H;
+    const viewTop = ta.scrollTop;
+    const viewH = ta.clientHeight;
+    if (target < viewTop || target + LINE_H > viewTop + viewH) {
+      ta.scrollTop = Math.max(0, target - viewH / 2 + LINE_H / 2);
+      if (gutterRef.current) gutterRef.current.scrollTop = ta.scrollTop;
+    }
+  }, [activeLine]);
 
   // Ctrl/Cmd+Enter to visualize
   useEffect(() => {
@@ -52,25 +76,42 @@ export function CodeEditor({ code, onChange, activeLine, errorLine, readOnly, on
 
   return (
     <div className="relative flex-1 min-h-0 flex rounded-lg border border-zinc-200 bg-white overflow-hidden font-mono text-[13px]">
-      {/* gutter */}
+      {/* gutter: line numbers double as breakpoint toggles */}
       <div
         ref={gutterRef}
-        className="w-10 shrink-0 overflow-hidden bg-zinc-50 border-r border-zinc-200 text-right select-none py-3"
-        aria-hidden="true"
+        className="w-11 shrink-0 overflow-hidden bg-zinc-50 border-r border-zinc-200 text-right select-none py-3"
+        aria-label="Line numbers — click to toggle breakpoints"
       >
         {lines.map((_, i) => {
           const ln = i + 1;
           const isError = ln === errorLine;
           const isActive = ln === activeLine;
+          const hasBp = breakpoints?.has(ln) ?? false;
           return (
-            <div
+            <button
               key={i}
-              className={`pr-2 leading-[22px] text-[11px] ${
-                isError ? "text-rose-600 font-bold" : isActive ? "text-emerald-600 font-bold" : "text-zinc-400"
-              }`}
+              type="button"
+              onClick={() => onToggleBreakpoint?.(ln)}
+              disabled={!onToggleBreakpoint}
+              title={onToggleBreakpoint ? `Line ${ln} — click to toggle breakpoint` : `Line ${ln}`}
+              className={`group relative block w-full pr-2 leading-[22px] text-[11px] transition-colors ${
+                isError
+                  ? "text-rose-600 font-bold"
+                  : isActive
+                    ? "text-emerald-600 font-bold"
+                    : "text-zinc-400 hover:text-zinc-600"
+              } ${onToggleBreakpoint ? "hover:bg-rose-50" : ""}`}
+              aria-label={`Toggle breakpoint on line ${ln}`}
+              aria-pressed={hasBp}
             >
+              {hasBp && (
+                <span
+                  className="absolute left-1 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-rose-500 shadow-sm"
+                  aria-hidden="true"
+                />
+              )}
               {ln}
-            </div>
+            </button>
           );
         })}
       </div>
