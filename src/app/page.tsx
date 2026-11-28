@@ -5,6 +5,9 @@ import { compileAndTrace, CompileResult } from "@/lib/interpreter";
 import { aiTraceToResult } from "@/lib/ai-trace";
 import { SAMPLES } from "@/lib/samples";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
+import { buildShareUrl, decodeShare } from "@/lib/share";
+import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
+import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
 import { CodeEditor } from "@/components/visualizer/CodeEditor";
 import { AiTutorPanel } from "@/components/visualizer/AiTutorPanel";
@@ -44,6 +47,11 @@ import {
   CircleDot,
   HelpCircle,
   Keyboard,
+  Share2,
+  BarChart3,
+  FileDown,
+  Repeat,
+  Layers,
 } from "lucide-react";
 import {
   Dialog,
@@ -52,6 +60,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
 const SPEEDS = [
   { value: "900", label: "0.5x" },
@@ -69,6 +82,7 @@ const SHORTCUTS = [
   { keys: "[", label: "Previous console output" },
   { keys: "]", label: "Next console output" },
   { keys: "B", label: "Toggle breakpoint at current line" },
+  { keys: "L", label: "Toggle loop playback" },
   { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
   { keys: "?", label: "Show this help" },
 ];
@@ -96,7 +110,10 @@ export default function Home() {
   const [breakpoints, setBreakpoints] = useState<Set<number>>(new Set());
   const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [loop, setLoop] = useState(false);
+  const [restored, setRestored] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
+  const { toast } = useToast();
 
   const steps = useMemo(() => result?.steps ?? [], [result]);
   const flow = result?.flow;
@@ -133,15 +150,64 @@ export default function Home() {
     }
   }, []);
 
+  // restore a shared link (#s=...) or the locally saved draft on first mount
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    if (hash.startsWith("s=")) {
+      const payload = decodeShare(hash.slice(2));
+      if (payload?.c) {
+        const lang = payload.l === "python" || payload.l === "cpp" ? payload.l : "javascript";
+        setLanguage(lang);
+        setCode(payload.c);
+        visualize(payload.c, lang);
+        toast({
+          title: "Shared program loaded",
+          description: "The code from your share link is ready to visualize.",
+        });
+        setRestored(true);
+        return;
+      }
+    }
+    try {
+      const saved = localStorage.getItem("cv-draft");
+      if (saved) {
+        const payload = JSON.parse(saved) as { l?: string; c?: string };
+        if (payload.c && typeof payload.c === "string") {
+          const lang = payload.l === "python" || payload.l === "cpp" ? payload.l : "javascript";
+          setLanguage(lang);
+          setCode(payload.c);
+        }
+      }
+    } catch {
+      // ignore malformed drafts
+    }
+    setRestored(true);
+  }, []);
+
+  // autosave the editor draft so a refresh never loses work
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      localStorage.setItem("cv-draft", JSON.stringify({ l: language, c: code }));
+    } catch {
+      // storage may be unavailable (private mode)
+    }
+  }, [code, language, restored]);
+
   // playback (paused while a prediction is pending or predict mode is on;
-  // pauses automatically when the next step hits a breakpoint)
+  // pauses automatically when the next step hits a breakpoint; restarts
+  // from step 0 when loop playback is enabled)
   useEffect(() => {
     if (!playing || predictMode || steps.length === 0) return;
     const t = setTimeout(() => {
-      const next = Math.min(stepIdx + 1, steps.length - 1);
-      if (next === stepIdx) {
-        setPlaying(false);
-        return;
+      let next = stepIdx + 1;
+      if (next > steps.length - 1) {
+        if (loop) {
+          next = 0;
+        } else {
+          setPlaying(false);
+          return;
+        }
       }
       setStepIdx(next);
       if (breakpoints.has(steps[next].line)) {
@@ -150,7 +216,7 @@ export default function Home() {
       }
     }, speedMs);
     return () => clearTimeout(t);
-  }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode]);
+  }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode, loop]);
 
   // pause playback + clear the breakpoint-hit badge (used by every manual control)
   const stop = useCallback(() => {
@@ -272,6 +338,9 @@ export default function Home() {
       } else if (e.key.toLowerCase() === "b") {
         const ln = steps[Math.min(stepIdx, steps.length - 1)]?.line;
         if (ln && ln > 0) toggleBreakpoint(ln);
+      } else if (e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        setLoop((l) => !l);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -325,6 +394,61 @@ export default function Home() {
   const parseErrorLine = result?.parseError?.line ?? null;
 
   const langSamples = useMemo(() => SAMPLES.filter((s) => s.language === language), [language]);
+
+  // --------------------------- execution insights ---------------------------
+  const insights = useMemo(() => {
+    const lineCounts = new Map<number, number>();
+    for (const s of steps) {
+      if (s.line > 0) lineCounts.set(s.line, (lineCounts.get(s.line) ?? 0) + 1);
+    }
+    const hot = [...lineCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    return {
+      total: steps.length,
+      outputs: allOutputs.length,
+      uniqueLines: lineCounts.size,
+      calls: result?.calls?.length ?? 0,
+      hot,
+      maxHits: hot[0]?.[1] ?? 0,
+    };
+  }, [steps, allOutputs, result]);
+
+  const copyShareLink = useCallback(() => {
+    const url = buildShareUrl(language, code);
+    const done = () =>
+      toast({
+        title: "Share link copied",
+        description: "Anyone with this link sees your exact code on this visualizer.",
+      });
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(url)
+        .then(done)
+        .catch(() => {
+          window.location.hash = `s=${url.split("#s=")[1]}`;
+          done();
+        });
+    } else {
+      window.location.hash = `s=${url.split("#s=")[1]}`;
+      done();
+    }
+  }, [language, code, toast]);
+
+  const exportReport = useCallback(() => {
+    if (steps.length === 0) return;
+    const md = buildReportMarkdown({
+      language,
+      code: vizCode,
+      steps,
+      outputs: allOutputs,
+      callCount: result?.calls?.length ?? 0,
+      breakpoints: [...breakpoints].sort((a, b) => a - b),
+    });
+    downloadMarkdown("execution-report.md", md);
+    toast({
+      title: "Report downloaded",
+      description: "execution-report.md contains the summary, step log and console output.",
+    });
+  }, [language, vizCode, steps, allOutputs, result, breakpoints, toast]);
 
   const loadSample = (id: string) => {
     const sample = SAMPLES.find((s) => s.id === id);
@@ -501,19 +625,108 @@ export default function Home() {
                 <Workflow className="h-4 w-4 text-emerald-600" />
                 Execution flow
               </CardTitle>
-              <div className="hidden items-center gap-3 text-[11px] text-zinc-500 sm:flex">
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white" /> step
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-3 w-3 rotate-45 border border-amber-500 bg-amber-50" /> decision
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-3 w-4 -skew-x-12 rounded-sm border border-emerald-500 bg-emerald-50" /> output
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
-                </span>
+              <div className="flex items-center gap-3">
+                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 sm:flex">
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white" /> step
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-3 rotate-45 border border-amber-500 bg-amber-50" /> decision
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-4 -skew-x-12 rounded-sm border border-emerald-500 bg-emerald-50" /> output
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 border-l border-zinc-200 pl-3">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                    onClick={copyShareLink}
+                    aria-label="Copy share link"
+                    title="Copy a link that reopens this exact program"
+                  >
+                    <Share2 className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                    onClick={exportReport}
+                    disabled={steps.length === 0}
+                    aria-label="Export execution report as Markdown"
+                    title="Export execution report (.md)"
+                  >
+                    <FileDown className="h-4 w-4" />
+                  </Button>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                        aria-label="Execution insights"
+                        title="Execution insights"
+                      >
+                        <BarChart3 className="h-4 w-4" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-72">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-zinc-700">
+                        <Layers className="h-4 w-4 text-emerald-600" />
+                        Execution insights
+                      </div>
+                      {steps.length === 0 ? (
+                        <p className="mt-2 text-sm text-zinc-400">
+                          Visualize a program to see step counts, output stats and the hottest lines.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="mt-3 grid grid-cols-2 gap-2">
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.total}</div>
+                              <div className="text-[11px] text-zinc-500">steps</div>
+                            </div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.outputs}</div>
+                              <div className="text-[11px] text-zinc-500">output lines</div>
+                            </div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.uniqueLines}</div>
+                              <div className="text-[11px] text-zinc-500">lines executed</div>
+                            </div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.calls}</div>
+                              <div className="text-[11px] text-zinc-500">function calls</div>
+                            </div>
+                          </div>
+                          {insights.hot.length > 0 && (
+                            <div className="mt-3">
+                              <p className="mb-1.5 text-xs font-medium text-zinc-500">Hottest lines</p>
+                              <ul className="space-y-1.5">
+                                {insights.hot.map(([line, hits]) => (
+                                  <li key={line} className="flex items-center gap-2 text-xs">
+                                    <span className="w-10 shrink-0 font-mono text-zinc-500">L{line}</span>
+                                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                                      <div
+                                        className="h-full rounded-full bg-emerald-500"
+                                        style={{ width: `${Math.max((hits / insights.maxHits) * 100, 6)}%` }}
+                                      />
+                                    </div>
+                                    <span className="w-8 shrink-0 text-right font-mono text-zinc-400">{hits}×</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </PopoverContent>
+                  </Popover>
+                </div>
               </div>
             </CardHeader>
             <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
@@ -692,6 +905,19 @@ export default function Home() {
                         ))}
                       </SelectContent>
                     </Select>
+
+                    {/* loop playback toggle */}
+                    <Button
+                      variant={loop ? "default" : "outline"}
+                      size="icon"
+                      onClick={() => setLoop((v) => !v)}
+                      className={`h-11 w-11 ${loop ? "bg-emerald-600 text-white hover:bg-emerald-700" : ""}`}
+                      aria-pressed={loop}
+                      aria-label="Loop playback"
+                      title="Loop playback (L) — restart from step 1 when the end is reached"
+                    >
+                      <Repeat className="h-4 w-4" />
+                    </Button>
 
                     {/* predict mode toggle + score */}
                     <div className="flex items-center gap-2">
@@ -890,7 +1116,7 @@ export default function Home() {
       {/* sticky footer */}
       <footer className="mt-auto border-t border-zinc-200 bg-white">
         <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400">
-          <span>Code Visualizer — step-through flowcharts, call stacks, memory views, predictions &amp; AI tutoring</span>
+          <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
           <span className="hidden sm:inline">JavaScript runs in your browser. Python &amp; C++ are simulated by AI before visualizing.</span>
         </div>
       </footer>
