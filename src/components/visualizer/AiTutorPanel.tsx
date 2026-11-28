@@ -58,7 +58,7 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
   };
 
   return (
-    <div className="flex flex-col h-full gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="grid grid-cols-1 gap-2">
         <Button onClick={() => ask("overview")} disabled={loading !== null} className="bg-emerald-600 hover:bg-emerald-700 text-white h-11">
           {loading === "overview" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <BookOpen className="w-4 h-4 mr-2" />}
@@ -83,7 +83,7 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
       )}
 
       {(overview || stepExplain) && (
-        <Card className="border-zinc-200">
+        <Card className="flex min-h-0 flex-1 flex-col border-zinc-200">
           <CardHeader className="pb-2 px-4 pt-4">
             <CardTitle className="text-sm flex items-center gap-2 text-zinc-700">
               <GraduationCap className="w-4 h-4 text-emerald-600" />
@@ -91,7 +91,7 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
             </CardTitle>
             <Separator className="mt-1" />
           </CardHeader>
-          <CardContent className="px-4 pb-4 prose prose-sm prose-zinc max-w-none overflow-y-auto max-h-80 ai-markdown">
+          <CardContent className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 prose prose-sm prose-zinc max-w-none ai-markdown fc-scroll">
             <ReactMarkdown>{overview || stepExplain}</ReactMarkdown>
           </CardContent>
         </Card>

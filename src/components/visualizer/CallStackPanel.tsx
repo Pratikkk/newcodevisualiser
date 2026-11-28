@@ -25,7 +25,7 @@ export function CallStackPanel({ frames }: Props) {
   }
 
   return (
-    <div className="max-h-[300px] min-h-[200px] space-y-2 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-[calc(100vh-18rem)] fc-scroll">
+    <div className="max-h-[300px] min-h-[200px] w-full space-y-2 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll">
       <div className="flex flex-col-reverse gap-2">
         {list.map((f, i) => (
           <div

@@ -88,7 +88,7 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
   }
 
   return (
-    <div className="max-h-[300px] min-h-[200px] space-y-4 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-[calc(100vh-18rem)] fc-scroll">
+    <div className="max-h-[300px] min-h-[200px] w-full space-y-4 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll">
       {memoryVars.map((v) => {
         const view = memoryView(v)!;
         const prev = prevVars?.find((p) => `${p.scope}|${p.name}` === `${v.scope}|${v.name}`);

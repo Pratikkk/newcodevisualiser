@@ -31,18 +31,12 @@ import {
   SkipForward,
   RotateCcw,
   Workflow,
-  Terminal,
-  Table2,
   Sparkles,
   MousePointerClick,
   AlertTriangle,
   Code2,
   Loader2,
   Target,
-  Layers,
-  Network,
-  Box,
-  ClipboardCheck,
   Check,
   X,
   Flame,
@@ -300,9 +294,9 @@ export default function Home() {
       </header>
 
       <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4">
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)_380px]">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)_420px]">
           {/* ------------------------------ left: code ------------------------------ */}
-          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-7.5rem)]">
+          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardHeader className="px-4 pt-4 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
                 <Code2 className="h-4 w-4 text-emerald-600" />
@@ -384,7 +378,7 @@ export default function Home() {
           </Card>
 
           {/* --------------------------- center: flowchart --------------------------- */}
-          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-7.5rem)]">
+          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardHeader className="flex-row items-center justify-between px-4 pt-4 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
                 <Workflow className="h-4 w-4 text-emerald-600" />
@@ -584,42 +578,21 @@ export default function Home() {
           </Card>
 
           {/* ---------------------------- right: inspector ---------------------------- */}
-          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-7.5rem)]">
+          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs defaultValue="vars" className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="grid w-full grid-cols-4">
-                  <TabsTrigger value="vars" className="gap-1 px-1">
-                    <Table2 className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Vars</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="console" className="gap-1 px-1">
-                    <Terminal className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Output</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="memory" className="gap-1 px-1">
-                    <Box className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Memory</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="stack" className="gap-1 px-1">
-                    <Layers className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Stack</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="tree" className="gap-1 px-1">
-                    <Network className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Tree</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="quiz" className="gap-1 px-1">
-                    <ClipboardCheck className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Quiz</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="ai" className="gap-1 px-1">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">AI Tutor</span>
-                  </TabsTrigger>
+                <TabsList className="grid h-9 w-full grid-cols-7">
+                  <TabsTrigger value="vars" className="px-1 text-[11px]" title="Variables">Vars</TabsTrigger>
+                  <TabsTrigger value="console" className="px-1 text-[11px]" title="Console output">Output</TabsTrigger>
+                  <TabsTrigger value="memory" className="px-1 text-[11px]" title="Memory view">Memory</TabsTrigger>
+                  <TabsTrigger value="stack" className="px-1 text-[11px]" title="Call stack">Stack</TabsTrigger>
+                  <TabsTrigger value="tree" className="px-1 text-[11px]" title="Recursion tree">Tree</TabsTrigger>
+                  <TabsTrigger value="quiz" className="px-1 text-[11px]" title="Quiz mode">Quiz</TabsTrigger>
+                  <TabsTrigger value="ai" className="px-1 text-[11px]" title="AI tutor">AI Tutor</TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="vars" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
-                  <div className="max-h-[300px] min-h-[200px] overflow-y-auto rounded-lg border border-zinc-200 xl:max-h-none xl:h-[calc(100vh-18rem)] fc-scroll">
+                <TabsContent value="vars" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <div className="max-h-[300px] min-h-[200px] w-full overflow-y-auto rounded-lg border border-zinc-200 xl:max-h-none xl:h-full fc-scroll">
                     {currentStep && currentStep.vars.length > 0 ? (
                       <ul className="divide-y divide-zinc-100">
                         {currentStep.vars.map((v) => (
@@ -659,10 +632,10 @@ export default function Home() {
                   </div>
                 </TabsContent>
 
-                <TabsContent value="console" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent value="console" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <div
                     ref={outputRef}
-                    className="min-h-[200px] overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-[13px] xl:h-[calc(100vh-18rem)] fc-scroll"
+                    className="min-h-[200px] w-full flex-1 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-[13px] xl:h-full fc-scroll"
                   >
                     {outputsSoFar.length > 0 ? (
                       outputsSoFar.map((line, i) => (
@@ -679,7 +652,7 @@ export default function Home() {
                   </div>
                 </TabsContent>
 
-                <TabsContent value="memory" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent value="memory" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <MemoryPanel
                     vars={currentStep?.vars ?? []}
                     changedNames={changedNames}
@@ -687,19 +660,19 @@ export default function Home() {
                   />
                 </TabsContent>
 
-                <TabsContent value="stack" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent value="stack" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <CallStackPanel frames={currentStep?.stack} />
                 </TabsContent>
 
-                <TabsContent value="tree" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent value="tree" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <RecursionTreePanel calls={result?.calls} stepIdx={stepIdx} />
                 </TabsContent>
 
-                <TabsContent value="quiz" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent value="quiz" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <QuizPanel key={vizCode} code={vizCode} language={language} output={allOutputs} />
                 </TabsContent>
 
-                <TabsContent value="ai" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent value="ai" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <AiTutorPanel
                     code={vizCode}
                     language={language}

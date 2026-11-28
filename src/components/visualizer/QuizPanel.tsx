@@ -66,7 +66,7 @@ export function QuizPanel({ code, language, output }: Props) {
         <Button
           onClick={generate}
           disabled={loading || !code}
-          className="h-10 flex-1 bg-emerald-600 text-white hover:bg-emerald-700"
+          className="h-11 flex-1 bg-emerald-600 text-white hover:bg-emerald-700"
         >
           {loading ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -91,7 +91,7 @@ export function QuizPanel({ code, language, output }: Props) {
       )}
 
       {questions && (
-        <ScrollArea className="min-h-0 flex-1 rounded-lg border border-zinc-200 xl:h-[calc(100vh-22rem)]">
+        <ScrollArea className="min-h-0 flex-1 rounded-lg border border-zinc-200">
           <div className="space-y-4 p-3">
             {allAnswered && (
               <div
