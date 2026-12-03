@@ -8,6 +8,7 @@ import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { buildShareUrl, decodeShare } from "@/lib/share";
 import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
 import { analyzeComplexity } from "@/lib/complexity";
+import { classifyStepSound, sfx } from "@/lib/sounds";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
@@ -41,6 +42,7 @@ import {
   Sparkles,
   MousePointerClick,
   AlertTriangle,
+  AudioLines,
   Code2,
   Loader2,
   Target,
@@ -90,6 +92,7 @@ const SHORTCUTS = [
   { keys: "B", label: "Toggle breakpoint at current line" },
   { keys: "L", label: "Toggle loop playback" },
   { keys: "N", label: "Toggle voice narration" },
+  { keys: "S", label: "Toggle sound effects" },
   { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
   { keys: "?", label: "Show this help" },
 ];
@@ -119,6 +122,9 @@ export default function Home() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [loop, setLoop] = useState(false);
   const [narrate, setNarrate] = useState(false);
+  const [sfxOn, setSfxOn] = useState(() =>
+    typeof window !== "undefined" ? localStorage.getItem("cv-sfx") !== "0" : true,
+  );
   const [restored, setRestored] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
@@ -241,6 +247,37 @@ export default function Home() {
     utter.rate = 1.05;
     window.speechSynthesis.speak(utter);
   }, [narrate, stepIdx, steps]);
+
+  // keep the sound engine in sync with the toggle and remember the preference
+  useEffect(() => {
+    sfx.setEnabled(sfxOn);
+    try {
+      localStorage.setItem("cv-sfx", sfxOn ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+  }, [sfxOn]);
+
+  // play a sound effect for each executed step (breaks, value changes, prints, finish, ...)
+  const prevSfxStepRef = useRef(-1);
+  useEffect(() => {
+    const prev = prevSfxStepRef.current;
+    prevSfxStepRef.current = stepIdx;
+    if (!sfxOn || steps.length === 0 || stepIdx < 0) return;
+    const cur = steps[stepIdx];
+    if (!cur) return;
+    const delta = stepIdx - prev;
+    if (delta === -1) {
+      sfx.play("back");
+      return;
+    }
+    const landedOnEnd = cur.nodeId === "__end__";
+    // scrubbing across many steps stays silent, except when landing on the finish
+    if (delta !== 1 && !landedOnEnd) return;
+    const prevStep = delta === 1 && prev >= 0 && prev < steps.length ? steps[prev] : null;
+    const nodeKind = flow?.nodes.get(cur.nodeId)?.kind;
+    sfx.play(classifyStepSound(prevStep, cur, nodeKind));
+  }, [stepIdx, steps, sfxOn, flow]);
 
   // pause playback + clear the breakpoint-hit badge (used by every manual control)
   const stop = useCallback(() => {
@@ -368,6 +405,9 @@ export default function Home() {
       } else if (e.key.toLowerCase() === "n") {
         e.preventDefault();
         setNarrate((v) => !v);
+      } else if (e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        setSfxOn((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -965,6 +1005,21 @@ export default function Home() {
                       title="Narrate each step aloud (N) — uses your browser's speech synthesis"
                     >
                       {narrate ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                    </Button>
+
+                    {/* sound effects toggle */}
+                    <Button
+                      variant={sfxOn ? "default" : "outline"}
+                      size="icon"
+                      onClick={() => setSfxOn((v) => !v)}
+                      className={`h-11 w-11 ${sfxOn ? "bg-emerald-600 text-white hover:bg-emerald-700" : ""}`}
+                      aria-pressed={sfxOn}
+                      aria-label="Toggle sound effects"
+                      title="Sound effects (S) — blips for value changes, loop breaks, prints, calls and finish"
+                    >
+                      <AudioLines
+                        className={`h-4 w-4 transition-opacity ${sfxOn ? "" : "opacity-40"}`}
+                      />
                     </Button>
 
                     {/* loop playback toggle */}
