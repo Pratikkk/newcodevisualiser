@@ -7,6 +7,8 @@ import { SAMPLES } from "@/lib/samples";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { buildShareUrl, decodeShare } from "@/lib/share";
 import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
+import { analyzeComplexity } from "@/lib/complexity";
+import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
 import { CodeEditor } from "@/components/visualizer/CodeEditor";
@@ -52,6 +54,9 @@ import {
   FileDown,
   Repeat,
   Layers,
+  Volume2,
+  VolumeX,
+  Gauge,
 } from "lucide-react";
 import {
   Dialog,
@@ -83,6 +88,7 @@ const SHORTCUTS = [
   { keys: "]", label: "Next console output" },
   { keys: "B", label: "Toggle breakpoint at current line" },
   { keys: "L", label: "Toggle loop playback" },
+  { keys: "N", label: "Toggle voice narration" },
   { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
   { keys: "?", label: "Show this help" },
 ];
@@ -111,6 +117,7 @@ export default function Home() {
   const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [loop, setLoop] = useState(false);
+  const [narrate, setNarrate] = useState(false);
   const [restored, setRestored] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
@@ -217,6 +224,22 @@ export default function Home() {
     }, speedMs);
     return () => clearTimeout(t);
   }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode, loop]);
+
+  // voice narration: speak each step description (and its output) as it appears
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (!narrate) {
+      window.speechSynthesis.cancel();
+      return;
+    }
+    const s = steps[Math.min(stepIdx, steps.length - 1)];
+    if (!s) return;
+    window.speechSynthesis.cancel();
+    const text = s.output ? `${s.desc}. Output: ${s.output}` : s.desc;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.05;
+    window.speechSynthesis.speak(utter);
+  }, [narrate, stepIdx, steps]);
 
   // pause playback + clear the breakpoint-hit badge (used by every manual control)
   const stop = useCallback(() => {
@@ -341,11 +364,14 @@ export default function Home() {
       } else if (e.key.toLowerCase() === "l") {
         e.preventDefault();
         setLoop((l) => !l);
+      } else if (e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setNarrate((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [requestNext, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx]);
+  }, [requestNext, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx, narrate]);
 
   const activeNodeId = useMemo(() => {
     if (!currentStep || !flow) return null;
@@ -411,6 +437,12 @@ export default function Home() {
       maxHits: hot[0]?.[1] ?? 0,
     };
   }, [steps, allOutputs, result]);
+
+  // --------------------------- complexity estimate --------------------------
+  const complexity = useMemo(
+    () => analyzeComplexity(vizCode, result?.program, result?.calls, steps),
+    [vizCode, result, steps],
+  );
 
   const copyShareLink = useCallback(() => {
     const url = buildShareUrl(language, code);
@@ -685,6 +717,21 @@ export default function Home() {
                         </p>
                       ) : (
                         <>
+                          {complexity.estimate && (
+                            <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                              <div className="flex items-center gap-2">
+                                <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                <span className="font-mono text-sm font-bold text-emerald-800">{complexity.estimate}</span>
+                                <span className="text-[11px] font-medium text-emerald-700">estimated time</span>
+                              </div>
+                              <p className="mt-1 text-[11px] leading-snug text-emerald-800/80">{complexity.basis}.</p>
+                              {complexity.recursion && (
+                                <p className="mt-0.5 text-[11px] leading-snug text-emerald-800/80">
+                                  Recursion: {complexity.recursion}.
+                                </p>
+                              )}
+                            </div>
+                          )}
                           <div className="mt-3 grid grid-cols-2 gap-2">
                             <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
                               <div className="font-mono text-lg font-semibold text-zinc-800">{insights.total}</div>
@@ -906,6 +953,19 @@ export default function Home() {
                       </SelectContent>
                     </Select>
 
+                    {/* narration toggle */}
+                    <Button
+                      variant={narrate ? "default" : "outline"}
+                      size="icon"
+                      onClick={() => setNarrate((v) => !v)}
+                      className={`h-11 w-11 ${narrate ? "bg-emerald-600 text-white hover:bg-emerald-700" : ""}`}
+                      aria-pressed={narrate}
+                      aria-label="Narrate steps aloud"
+                      title="Narrate each step aloud (N) — uses your browser's speech synthesis"
+                    >
+                      {narrate ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                    </Button>
+
                     {/* loop playback toggle */}
                     <Button
                       variant={loop ? "default" : "outline"}
@@ -977,14 +1037,14 @@ export default function Home() {
           <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs defaultValue="vars" className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="grid h-9 w-full grid-cols-7">
-                  <TabsTrigger value="vars" className="px-1 text-[11px]" title="Variables">Vars</TabsTrigger>
-                  <TabsTrigger value="console" className="px-1 text-[11px]" title="Console output">Output</TabsTrigger>
-                  <TabsTrigger value="memory" className="px-1 text-[11px]" title="Memory view">Memory</TabsTrigger>
-                  <TabsTrigger value="stack" className="px-1 text-[11px]" title="Call stack">Stack</TabsTrigger>
-                  <TabsTrigger value="tree" className="px-1 text-[11px]" title="Recursion tree">Tree</TabsTrigger>
-                  <TabsTrigger value="quiz" className="px-1 text-[11px]" title="Quiz mode">Quiz</TabsTrigger>
-                  <TabsTrigger value="ai" className="px-1 text-[11px]" title="AI tutor">AI Tutor</TabsTrigger>
+                <TabsList className="grid h-9 w-full grid-cols-7 gap-0.5">
+                  <TabsTrigger value="vars" className="px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
+                  <TabsTrigger value="console" className="px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
+                  <TabsTrigger value="memory" className="px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
+                  <TabsTrigger value="stack" className="px-0.5 text-[11px] sm:px-1" title="Call stack">Stack</TabsTrigger>
+                  <TabsTrigger value="tree" className="px-0.5 text-[11px] sm:px-1" title="Recursion tree">Tree</TabsTrigger>
+                  <TabsTrigger value="quiz" className="px-0.5 text-[11px] sm:px-1" title="Quiz mode">Quiz</TabsTrigger>
+                  <TabsTrigger value="ai" className="px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="vars" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
@@ -999,7 +1059,16 @@ export default function Home() {
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2">
-                              <code className="truncate font-mono text-sm font-semibold text-zinc-700">{v.name}</code>
+                              <VarHistory
+                                steps={steps}
+                                varName={v.name}
+                                scope={v.scope}
+                                currentStepIdx={stepIdx}
+                                onJump={(i) => {
+                                  stop();
+                                  setStepIdx(i);
+                                }}
+                              />
                               <span
                                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                                   v.scope === "global"
