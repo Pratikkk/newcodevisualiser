@@ -18,6 +18,7 @@ import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
 import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
 import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
 import { QuizPanel } from "@/components/visualizer/QuizPanel";
+import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1037,12 +1038,13 @@ export default function Home() {
           <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs defaultValue="vars" className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="grid h-9 w-full grid-cols-7 gap-0.5">
+                <TabsList className="grid h-9 w-full grid-cols-8 gap-0.5">
                   <TabsTrigger value="vars" className="px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
                   <TabsTrigger value="console" className="px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
                   <TabsTrigger value="memory" className="px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
                   <TabsTrigger value="stack" className="px-0.5 text-[11px] sm:px-1" title="Call stack">Stack</TabsTrigger>
                   <TabsTrigger value="tree" className="px-0.5 text-[11px] sm:px-1" title="Recursion tree">Tree</TabsTrigger>
+                  <TabsTrigger value="complexity" className="px-0.5 text-[11px] sm:px-1" title="Time complexity">Big-O</TabsTrigger>
                   <TabsTrigger value="quiz" className="px-0.5 text-[11px] sm:px-1" title="Quiz mode">Quiz</TabsTrigger>
                   <TabsTrigger value="ai" className="px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
                 </TabsList>
@@ -1138,6 +1140,15 @@ export default function Home() {
                       stop();
                       setStepIdx(i);
                     }}
+                  />
+                </TabsContent>
+
+                <TabsContent value="complexity" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <ComplexityPanel
+                    key={vizCode}
+                    code={vizCode}
+                    language={language}
+                    report={complexity}
                   />
                 </TabsContent>
 

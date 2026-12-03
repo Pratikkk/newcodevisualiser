@@ -190,6 +190,79 @@ function classify(maxLoopDepth: number, recursion: string | null): { estimate: s
   }
 }
 
+// --------------------------- ops / time estimation -------------------------
+
+/** Extract the machine-readable key from an estimate string like "O(n^2)". */
+export function complexityKey(estimate: string | null): string | null {
+  if (!estimate) return null;
+  const m = estimate.match(/^O\((.+)\)$/);
+  return m ? m[1] : null;
+}
+
+/** Estimated elementary operations for a given input size n, per complexity class. */
+export function opsForClass(cls: string, n: number): number {
+  switch (cls) {
+    case "1":
+      return 1;
+    case "log n":
+      return Math.max(1, Math.log2(Math.max(n, 1)));
+    case "n":
+      return n;
+    case "n log n":
+      return n * Math.max(1, Math.log2(Math.max(n, 1)));
+    case "n^2":
+      return n * n;
+    case "n^3":
+      return n * n * n;
+    default: {
+      const pow = cls.match(/^n\^(\d+)$/);
+      if (pow) return Math.pow(n, Number(pow[1]));
+      const expo = cls.match(/^2\^n$/);
+      if (expo) return Math.pow(2, n);
+      return n;
+    }
+  }
+}
+
+/** Short human format for huge operation counts. */
+export function formatOps(ops: number): string {
+  if (!Number.isFinite(ops)) return "≈ ∞";
+  if (ops < 1000) return Math.round(ops).toLocaleString();
+  if (ops < 1e6) return `${(ops / 1e3).toFixed(1)}K`;
+  if (ops < 1e9) return `${(ops / 1e6).toFixed(1)}M`;
+  if (ops < 1e12) return `${(ops / 1e9).toFixed(1)}B`;
+  if (ops < 1e15) return `${(ops / 1e12).toFixed(1)}T`;
+  return ops.toExponential(1).replace("e+", "e");
+}
+
+/**
+ * Format estimated wall-clock time for `ops` elementary operations,
+ * assuming ~10M operations per second (a rough interpretive-language pace).
+ */
+export function formatTime(ops: number): string {
+  if (!Number.isFinite(ops)) return "practically forever";
+  const seconds = ops / 1e7;
+  if (seconds < 1e-6) return "instant";
+  if (seconds < 1e-3) return `${(seconds * 1e6).toFixed(0)} µs`;
+  if (seconds < 1) return `${(seconds * 1e3).toFixed(1)} ms`;
+  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h`;
+  const days = seconds / 86400;
+  if (days < 365) return `${Math.round(days)} days`;
+  const years = seconds / 3.156e7;
+  if (years < 1e6) return `${years < 10 ? years.toFixed(1) : Math.round(years).toLocaleString()} years`;
+  return `${years.toExponential(0).replace("e+", "e")} years`;
+}
+
+/** Color tier for an operations count: fast / moderate / slow / dangerous. */
+export function opsTier(ops: number): "fast" | "ok" | "slow" | "danger" {
+  if (ops < 1e4) return "fast";
+  if (ops < 1e7) return "ok";
+  if (ops < 1e9) return "slow";
+  return "danger";
+}
+
 export function analyzeComplexity(
   code: string,
   program: Program | undefined,
