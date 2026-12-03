@@ -21,6 +21,9 @@ const LANGUAGES: Record<string, string> = {
   javascript: "JavaScript",
   python: "Python",
   cpp: "C++",
+  java: "Java",
+  go: "Go",
+  ruby: "Ruby",
 };
 
 export async function POST(req: NextRequest) {

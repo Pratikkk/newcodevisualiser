@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compileAndTrace, CompileResult } from "@/lib/interpreter";
 import { aiTraceToResult } from "@/lib/ai-trace";
-import { SAMPLES } from "@/lib/samples";
+import { SAMPLES, LANGUAGES } from "@/lib/samples";
+import { detectLanguage, confidenceLabel } from "@/lib/detect-language";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { buildShareUrl, decodeShare } from "@/lib/share";
 import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
@@ -60,6 +61,7 @@ import {
   Volume2,
   VolumeX,
   Gauge,
+  Wand2,
 } from "lucide-react";
 import {
   Dialog,
@@ -101,7 +103,13 @@ const LANG_HINTS: Record<string, string> = {
   javascript: "Supports let/const, if/else, while/for, functions, arrays, console.log",
   python: "Simulated by AI: def, for/while, if/elif/else, lists, print, f-strings",
   cpp: "Simulated by AI: main(), if/else, for/while, arrays, cout, functions",
+  java: "Simulated by AI: classes, main(), if/else, for/while, System.out.println",
+  go: "Simulated by AI: package main, fmt.Println, for loops, := short vars",
+  ruby: "Simulated by AI: def...end, puts, while, each blocks, string interpolation",
 };
+
+const KNOWN_LANGS = new Set(LANGUAGES.map((l) => l.id));
+const langLabel = (id: string) => LANGUAGES.find((l) => l.id === id)?.label ?? id;
 
 export default function Home() {
   const [language, setLanguage] = useState<string>("javascript");
@@ -170,7 +178,8 @@ export default function Home() {
     if (hash.startsWith("s=")) {
       const payload = decodeShare(hash.slice(2));
       if (payload?.c) {
-        const lang = payload.l === "python" || payload.l === "cpp" ? payload.l : "javascript";
+        const lang =
+          typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
         setLanguage(lang);
         setCode(payload.c);
         visualize(payload.c, lang);
@@ -187,7 +196,8 @@ export default function Home() {
       if (saved) {
         const payload = JSON.parse(saved) as { l?: string; c?: string };
         if (payload.c && typeof payload.c === "string") {
-          const lang = payload.l === "python" || payload.l === "cpp" ? payload.l : "javascript";
+          const lang =
+            typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
           setLanguage(lang);
           setCode(payload.c);
         }
@@ -545,6 +555,38 @@ export default function Home() {
     }
   };
 
+  // --------------------------- language auto-detection ---------------------------
+  // Auto-detect runs on every Visualize click; when the detector is reasonably
+  // confident and disagrees with the selector, we switch and tell the user.
+  const runVisualize = useCallback(() => {
+    const det = detectLanguage(code);
+    const useLang = det.confidence >= 0.45 ? det.language : language;
+    if (useLang !== language) {
+      setLanguage(useLang);
+      toast({
+        title: `Detected ${langLabel(useLang)}`,
+        description: `Language auto-detected from your code (${confidenceLabel(det.confidence)} confidence).`,
+      });
+    }
+    visualize(code, useLang);
+  }, [code, language, visualize, toast]);
+
+  const autoDetectLanguage = () => {
+    if (!code.trim()) {
+      toast({
+        title: "Nothing to detect",
+        description: "Type or paste some code first.",
+      });
+      return;
+    }
+    const det = detectLanguage(code);
+    setLanguage(det.language);
+    toast({
+      title: `Looks like ${langLabel(det.language)}`,
+      description: `${confidenceLabel(det.confidence)} confidence detection.`,
+    });
+  };
+
   const handleNodeClick = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     // jump to the first step that touches this node
@@ -577,7 +619,7 @@ export default function Home() {
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold text-zinc-900">Code Visualizer</h1>
             <p className="hidden truncate text-xs text-zinc-500 sm:block">
-              Watch JavaScript, Python, and C++ execute step by step on an interactive flowchart
+              Watch JavaScript, Python, C++, Java, Go, and Ruby execute step by step on an interactive flowchart
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
@@ -623,6 +665,9 @@ export default function Home() {
                     <SelectItem value="javascript">JavaScript</SelectItem>
                     <SelectItem value="python">Python</SelectItem>
                     <SelectItem value="cpp">C++</SelectItem>
+                    <SelectItem value="java">Java</SelectItem>
+                    <SelectItem value="go">Go</SelectItem>
+                    <SelectItem value="ruby">Ruby</SelectItem>
                   </SelectContent>
                 </Select>
                 <Select onValueChange={loadSample} key={language}>
@@ -637,6 +682,17 @@ export default function Home() {
                     ))}
                   </SelectContent>
                 </Select>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={autoDetectLanguage}
+                  className="col-span-2 h-9 w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                  aria-label="Auto-detect language from the code"
+                  title="Auto-detect the language of your code"
+                >
+                  <Wand2 className="mr-2 h-4 w-4" />
+                  Auto-detect language
+                </Button>
               </div>
             </CardHeader>
             <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
@@ -648,7 +704,7 @@ export default function Home() {
                   errorLine={parseErrorLine}
                   breakpoints={breakpoints}
                   onToggleBreakpoint={toggleBreakpoint}
-                  onVisualize={() => visualize(code, language)}
+                  onVisualize={runVisualize}
                 />
               </div>
 
@@ -669,7 +725,7 @@ export default function Home() {
               )}
 
               <Button
-                onClick={() => visualize(code, language)}
+                onClick={runVisualize}
                 disabled={analyzing}
                 className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
                 aria-label={language === "javascript" ? "Visualize code" : "Analyze code with AI"}

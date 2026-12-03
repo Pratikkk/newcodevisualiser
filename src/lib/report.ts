@@ -4,6 +4,15 @@
 
 import { ExecStep } from "@/lib/interpreter";
 
+const LANG_LABELS: Record<string, string> = {
+  javascript: "JavaScript",
+  python: "Python",
+  cpp: "C++",
+  java: "Java",
+  go: "Go",
+  ruby: "Ruby",
+};
+
 export interface ReportInput {
   language: string;
   code: string;
@@ -15,8 +24,7 @@ export interface ReportInput {
 
 export function buildReportMarkdown(input: ReportInput): string {
   const { language, code, steps, outputs, callCount, breakpoints } = input;
-  const langName =
-    language === "javascript" ? "JavaScript" : language === "python" ? "Python" : "C++";
+  const langName = LANG_LABELS[language] ?? language;
 
   // line execution heat
   const lineCounts = new Map<number, number>();
@@ -46,7 +54,7 @@ export function buildReportMarkdown(input: ReportInput): string {
   lines.push("");
   lines.push("## Source");
   lines.push("");
-  lines.push(`${fence}${language === "cpp" ? "cpp" : language}`);
+  lines.push(`${fence}${language}`);
   lines.push(code);
   lines.push(fence);
   lines.push("");

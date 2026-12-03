@@ -1,4 +1,4 @@
-export type Language = "javascript" | "python" | "cpp";
+export type Language = "javascript" | "python" | "cpp" | "java" | "go" | "ruby";
 
 export interface Sample {
   id: string;
@@ -12,6 +12,9 @@ export const LANGUAGES: { id: Language; label: string; hint: string }[] = [
   { id: "javascript", label: "JavaScript", hint: "Runs in a real interpreter in your browser" },
   { id: "python", label: "Python", hint: "AI-simulated step trace" },
   { id: "cpp", label: "C++", hint: "AI-simulated step trace" },
+  { id: "java", label: "Java", hint: "AI-simulated step trace" },
+  { id: "go", label: "Go", hint: "AI-simulated step trace" },
+  { id: "ruby", label: "Ruby", hint: "AI-simulated step trace" },
 ];
 
 export const SAMPLES: Sample[] = [
@@ -635,5 +638,189 @@ int main() {
     cout << gcd(48, 18) << endl;
     return 0;
 }`,
+  },
+  {
+    id: "java-fibonacci",
+    name: "Fibonacci",
+    description: "A for loop inside main building the sequence",
+    language: "java",
+    code: `// First 8 Fibonacci numbers
+public class Main {
+    public static void main(String[] args) {
+        int a = 0;
+        int b = 1;
+        for (int count = 0; count < 8; count++) {
+            System.out.println(a);
+            int next = a + b;
+            a = b;
+            b = next;
+        }
+    }
+}`,
+  },
+  {
+    id: "java-grades",
+    name: "Grade classifier",
+    description: "if / else if / else chain inside main",
+    language: "java",
+    code: `// Classify a test score
+public class Main {
+    public static void main(String[] args) {
+        int score = 87;
+
+        if (score >= 90) {
+            System.out.println("Grade A");
+        } else if (score >= 80) {
+            System.out.println("Grade B");
+        } else if (score >= 70) {
+            System.out.println("Grade C");
+        } else {
+            System.out.println("Grade F");
+        }
+    }
+}`,
+  },
+  {
+    id: "java-factorial",
+    name: "Factorial (static method)",
+    description: "A helper method called from main",
+    language: "java",
+    code: `// Factorial with a static helper method
+public class Main {
+    public static int factorial(int n) {
+        int result = 1;
+        for (int i = 2; i <= n; i++) {
+            result *= i;
+        }
+        return result;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(factorial(5));
+    }
+}`,
+  },
+  {
+    id: "go-fibonacci",
+    name: "Fibonacci",
+    description: "A for loop with := short variables in main",
+    language: "go",
+    code: `// First 8 Fibonacci numbers
+package main
+
+import "fmt"
+
+func main() {
+    a := 0
+    b := 1
+
+    for count := 0; count < 8; count++ {
+        fmt.Println(a)
+        next := a + b
+        a = b
+        b = next
+    }
+}`,
+  },
+  {
+    id: "go-sum-array",
+    name: "Sum with early exit",
+    description: "for loop over a slice with a break",
+    language: "go",
+    code: `// Sum numbers until we hit a negative one
+package main
+
+import "fmt"
+
+func main() {
+    numbers := []int{3, 7, 2, -1, 9}
+    sum := 0
+
+    for i := 0; i < len(numbers); i++ {
+        if numbers[i] < 0 {
+            break
+        }
+        sum += numbers[i]
+    }
+
+    fmt.Println("sum:", sum)
+}`,
+  },
+  {
+    id: "go-collatz",
+    name: "Collatz steps",
+    description: "If/else inside a for loop with a counter",
+    language: "go",
+    code: `// Collatz conjecture for n = 6
+package main
+
+import "fmt"
+
+func main() {
+    n := 6
+    steps := 0
+
+    for n != 1 {
+        if n%2 == 0 {
+            n = n / 2
+        } else {
+            n = 3*n + 1
+        }
+        steps++
+    }
+
+    fmt.Println("steps:", steps)
+}`,
+  },
+  {
+    id: "ruby-fizzbuzz",
+    name: "FizzBuzz",
+    description: "A method with a times loop and puts",
+    language: "ruby",
+    code: `# Classic FizzBuzz
+def fizzbuzz(limit)
+  (1..limit).each do |i|
+    if i % 15 == 0
+      puts "FizzBuzz"
+    elsif i % 3 == 0
+      puts "Fizz"
+    elsif i % 5 == 0
+      puts "Buzz"
+    else
+      puts i
+    end
+  end
+end
+
+fizzbuzz(10)`,
+  },
+  {
+    id: "ruby-factorial",
+    name: "Factorial (recursion)",
+    description: "Watch method calls stack up and return",
+    language: "ruby",
+    code: `# Recursive factorial
+def factorial(n)
+  return 1 if n <= 1
+  n * factorial(n - 1)
+end
+
+puts factorial(5)`,
+  },
+  {
+    id: "ruby-countdown",
+    name: "While countdown",
+    description: "A while loop counting down with a counter",
+    language: "ruby",
+    code: `# Countdown from 5
+def countdown(start)
+  while start > 0
+    puts start
+    start -= 1
+  end
+  puts "Liftoff!"
+end
+
+countdown(5)`,
   },
 ];

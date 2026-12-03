@@ -9,6 +9,9 @@ const LANGUAGES: Record<string, string> = {
   javascript: "JavaScript",
   python: "Python",
   cpp: "C++",
+  java: "Java",
+  go: "Go",
+  ruby: "Ruby",
 };
 
 const SYSTEM_PROMPT = `You are a programming teacher that generates multiple-choice quizzes to test whether a student can mentally trace a program.

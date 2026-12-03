@@ -8,6 +8,9 @@ export const maxDuration = 300;
 const LANGUAGES: Record<string, string> = {
   python: "Python",
   cpp: "C++",
+  java: "Java",
+  go: "Go",
+  ruby: "Ruby",
 };
 
 const SYSTEM_PROMPT = `You are a deterministic code simulator that converts a program into a machine-readable visualization trace, like a debugger stepping through every statement. You simulate the program EXACTLY — never guess or invent behavior.
