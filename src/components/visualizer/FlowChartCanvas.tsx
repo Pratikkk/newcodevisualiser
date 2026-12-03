@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Minus, Plus } from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
+import { Button } from "@/components/ui/button";
 
 interface Geom {
   cx: number;
@@ -149,8 +151,80 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 2.5;
+const ZOOM_STEP = 1.25;
+
 export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId, onSelect }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [panning, setPanning] = useState(false);
+  const zoomRef = useRef(1);
+  const panStart = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  const applyZoom = useCallback((nzRaw: number, anchor?: { x: number; y: number }) => {
+    const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nzRaw));
+    const el = containerRef.current;
+    if (!el) {
+      setZoom(nz);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const px = anchor ? anchor.x - rect.left : el.clientWidth / 2;
+    const py = anchor ? anchor.y - rect.top : el.clientHeight / 2;
+    const oz = zoomRef.current;
+    if (Math.abs(nz - oz) < 1e-9) return;
+    // keep the anchored content point fixed under the cursor/viewport center
+    const ox = (el.scrollLeft + px) / oz;
+    const oy = (el.scrollTop + py) / oz;
+    // update the ref synchronously so rapid wheel events / quick clicks compose correctly
+    zoomRef.current = nz;
+    setZoom(nz);
+    requestAnimationFrame(() => {
+      el.scrollLeft = ox * nz - px;
+      el.scrollTop = oy * nz - py;
+    });
+  }, []);
+
+  // Ctrl/Cmd + wheel zooms around the cursor
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      applyZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1), { x: e.clientX, y: e.clientY });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [applyZoom]);
+
+  // drag-to-pan on the canvas background (mouse only; touch keeps native scrolling)
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== "mouse" || e.button !== 0) return;
+    const target = e.target as Element;
+    if (target.closest('[role="button"]')) return; // let node clicks through
+    const el = containerRef.current;
+    if (!el) return;
+    panStart.current = { x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop };
+    setPanning(true);
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const s = panStart.current;
+    const el = containerRef.current;
+    if (!s || !el) return;
+    el.scrollLeft = s.sl - (e.clientX - s.x);
+    el.scrollTop = s.st - (e.clientY - s.y);
+  };
+  const endPan = () => {
+    panStart.current = null;
+    setPanning(false);
+  };
+
   const sectionMap = useMemo(() => {
     const m = new Map<string, { startY: number; label: string; kind: string }>();
     for (const s of flow.sections) m.set(s.id, s);
@@ -192,14 +266,30 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
     const g = geomOf.get(activeNodeId);
     const el = containerRef.current;
     if (!g || !el) return;
-    const targetTop = Math.max(0, g.cy - el.clientHeight / 2);
-    const targetLeft = Math.max(0, g.cx - el.clientWidth / 2);
+    const targetTop = Math.max(0, g.cy * zoom - el.clientHeight / 2);
+    const targetLeft = Math.max(0, g.cx * zoom - el.clientWidth / 2);
     el.scrollTo({ top: targetTop, left: targetLeft, behavior: "smooth" });
-  }, [activeNodeId, flow, geomOf]);
+  }, [activeNodeId, flow, geomOf, zoom]);
 
   return (
-    <div ref={containerRef} className="w-full h-full overflow-auto fc-scroll" role="region" aria-label="Execution flowchart">
-      <svg width={totalWidth} height={totalHeight} className="block">
+    <div className="relative h-full w-full">
+      <div
+        ref={containerRef}
+        className={`h-full w-full overflow-auto fc-scroll ${panning ? "cursor-grabbing select-none" : ""}`}
+        role="region"
+        aria-label="Execution flowchart"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endPan}
+        onPointerLeave={endPan}
+      >
+        <div style={{ width: totalWidth * zoom, height: totalHeight * zoom }}>
+          <svg
+            width={totalWidth}
+            height={totalHeight}
+            className="block cursor-grab"
+            style={{ transform: `scale(${zoom})`, transformOrigin: "top left" }}
+          >
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" fill="#a8a29e" />
@@ -331,7 +421,48 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
             </g>
           );
         })}
-      </svg>
+          </svg>
+        </div>
+      </div>
+
+      {/* zoom controls - bottom right corner */}
+      <div
+        className="absolute bottom-3 right-3 z-10 flex flex-col items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 p-1 shadow-lg backdrop-blur"
+        role="toolbar"
+        aria-label="Flowchart zoom controls"
+      >
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700"
+          aria-label="Zoom in"
+          title="Zoom in (Ctrl + scroll)"
+          onClick={() => applyZoom(zoomRef.current * ZOOM_STEP)}
+          disabled={zoom >= MAX_ZOOM - 1e-9}
+        >
+          <Plus className="h-4 w-4" />
+        </Button>
+        <button
+          type="button"
+          onClick={() => applyZoom(1)}
+          className="w-10 rounded-md py-0.5 text-center text-[11px] font-semibold text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800"
+          title="Reset zoom to 100%"
+          aria-label="Reset zoom"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700"
+          aria-label="Zoom out"
+          title="Zoom out (Ctrl + scroll)"
+          onClick={() => applyZoom(zoomRef.current / ZOOM_STEP)}
+          disabled={zoom <= MIN_ZOOM + 1e-9}
+        >
+          <Minus className="h-4 w-4" />
+        </Button>
+      </div>
     </div>
   );
 }
