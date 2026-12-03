@@ -279,4 +279,361 @@ int main() {
     return 0;
 }`,
   },
+  {
+    id: "js-binary-search",
+    name: "Binary Search",
+    description: "Halve the search space each step — O(log n) thinking in action",
+    language: "javascript",
+    code: `// Binary search on a sorted array
+let data = [2, 5, 8, 12, 16, 23, 38, 56, 72, 91];
+let target = 23;
+
+let low = 0;
+let high = data.length - 1;
+let found = -1;
+
+while (low <= high) {
+  let mid = Math.floor((low + high) / 2);
+  console.log("checking index " + mid + " = " + data[mid]);
+  if (data[mid] === target) {
+    found = mid;
+    break;
+  } else if (data[mid] < target) {
+    low = mid + 1;
+  } else {
+    high = mid - 1;
+  }
+}
+
+if (found === -1) {
+  console.log("not found");
+} else {
+  console.log("found at index " + found);
+}`,
+  },
+  {
+    id: "js-merge-sort",
+    name: "Merge Sort (recursion)",
+    description: "Divide and conquer — watch the recursion tree split and merge",
+    language: "javascript",
+    code: `// Merge sort: split until single items, then merge in order
+function mergeSort(arr) {
+  if (arr.length <= 1) {
+    return arr;
+  }
+  let mid = Math.floor(arr.length / 2);
+  let left = mergeSort(arr.slice(0, mid));
+  let right = mergeSort(arr.slice(mid));
+  return merge(left, right);
+}
+
+function merge(a, b) {
+  let result = [];
+  while (a.length > 0 && b.length > 0) {
+    if (a[0] <= b[0]) {
+      result.push(a.shift());
+    } else {
+      result.push(b.shift());
+    }
+  }
+  while (a.length > 0) {
+    result.push(a.shift());
+  }
+  while (b.length > 0) {
+    result.push(b.shift());
+  }
+  return result;
+}
+
+console.log(mergeSort([6, 3, 8, 1, 9, 2]));`,
+  },
+  {
+    id: "js-insertion-sort",
+    name: "Insertion Sort",
+    description: "Shift elements right to insert each new card in place",
+    language: "javascript",
+    code: `// Insertion sort: grow a sorted prefix one card at a time
+let cards = [7, 3, 9, 1, 5];
+
+for (let i = 1; i < cards.length; i++) {
+  let key = cards[i];
+  let j = i - 1;
+  while (j >= 0 && cards[j] > key) {
+    cards[j + 1] = cards[j];
+    j--;
+  }
+  cards[j + 1] = key;
+  console.log("after pass " + i + ": " + cards.join(" "));
+}
+
+console.log("sorted: " + cards);`,
+  },
+  {
+    id: "js-tower-hanoi",
+    name: "Tower of Hanoi (recursion)",
+    description: "Classic recursive puzzle — 2^n moves, a perfect recursion tree",
+    language: "javascript",
+    code: `// Move n disks from 'from' to 'to' using 'via'
+function hanoi(n, from, to, via) {
+  if (n === 1) {
+    console.log("disk 1: " + from + " -> " + to);
+    return 1;
+  }
+  let moves = hanoi(n - 1, from, via, to);
+  console.log("disk " + n + ": " + from + " -> " + to);
+  moves = moves + hanoi(n - 1, via, to, from);
+  return moves + 1;
+}
+
+let total = hanoi(3, "A", "C", "B");
+console.log("total moves: " + total);`,
+  },
+  {
+    id: "js-matrix-multiply",
+    name: "Matrix Multiply (2D arrays)",
+    description: "Triple nested loops over 2D arrays — O(n^3) complexity",
+    language: "javascript",
+    code: `// Multiply two 2x2 matrices
+let A = [[1, 2], [3, 4]];
+let B = [[5, 6], [7, 8]];
+let C = [[0, 0], [0, 0]];
+
+for (let i = 0; i < 2; i++) {
+  for (let j = 0; j < 2; j++) {
+    let sum = 0;
+    for (let k = 0; k < 2; k++) {
+      sum = sum + A[i][k] * B[k][j];
+    }
+    C[i][j] = sum;
+    console.log("C[" + i + "][" + j + "] = " + sum);
+  }
+}
+
+console.log("result: " + C.join(" | "));`,
+  },
+  {
+    id: "js-primes",
+    name: "Prime Hunter",
+    description: "Nested loop with early exit finds all primes up to 30",
+    language: "javascript",
+    code: `// Find every prime up to 30 by trial division
+let count = 0;
+
+for (let n = 2; n <= 30; n++) {
+  let isPrime = true;
+  for (let d = 2; d * d <= n; d++) {
+    if (n % d === 0) {
+      isPrime = false;
+      break;
+    }
+  }
+  if (isPrime) {
+    console.log(n + " is prime");
+    count++;
+  }
+}
+
+console.log("found " + count + " primes");`,
+  },
+  {
+    id: "js-gcd",
+    name: "GCD (Euclid recursion)",
+    description: "One self-call per level — see linear recursion unwind",
+    language: "javascript",
+    code: `// Greatest common divisor, Euclid's algorithm
+function gcd(a, b) {
+  if (b === 0) {
+    return a;
+  }
+  console.log("gcd(" + a + ", " + b + ")");
+  return gcd(b, a % b);
+}
+
+console.log(gcd(48, 18));`,
+  },
+  {
+    id: "py-binary-search",
+    name: "Binary Search",
+    description: "Halve the search space each step — O(log n)",
+    language: "python",
+    code: `# Binary search on a sorted list
+data = [2, 5, 8, 12, 16, 23, 38, 56]
+target = 23
+
+low = 0
+high = len(data) - 1
+found = -1
+
+while low <= high:
+    mid = (low + high) // 2
+    print(f"checking index {mid} = {data[mid]}")
+    if data[mid] == target:
+        found = mid
+        break
+    elif data[mid] < target:
+        low = mid + 1
+    else:
+        high = mid - 1
+
+print(f"found at index {found}")`,
+  },
+  {
+    id: "py-merge-sort",
+    name: "Merge Sort (recursion)",
+    description: "Divide and conquer with list slicing",
+    language: "python",
+    code: `# Merge sort: split, sort halves, merge in order
+def merge_sort(arr):
+    if len(arr) <= 1:
+        return arr
+    mid = len(arr) // 2
+    left = merge_sort(arr[:mid])
+    right = merge_sort(arr[mid:])
+    return merge(left, right)
+
+def merge(a, b):
+    result = []
+    while len(a) > 0 and len(b) > 0:
+        if a[0] <= b[0]:
+            result.append(a.pop(0))
+        else:
+            result.append(b.pop(0))
+    while len(a) > 0:
+        result.append(a.pop(0))
+    while len(b) > 0:
+        result.append(b.pop(0))
+    return result
+
+print(merge_sort([6, 3, 8, 1, 9, 2]))`,
+  },
+  {
+    id: "py-hanoi",
+    name: "Tower of Hanoi (recursion)",
+    description: "Classic recursive puzzle — 2^n moves in a branching tree",
+    language: "python",
+    code: `# Move n disks from 'from' to 'to' using 'via'
+def hanoi(n, from_peg, to_peg, via_peg):
+    if n == 1:
+        print(f"disk 1: {from_peg} -> {to_peg}")
+        return 1
+    moves = hanoi(n - 1, from_peg, via_peg, to_peg)
+    print(f"disk {n}: {from_peg} -> {to_peg}")
+    moves = moves + hanoi(n - 1, via_peg, to_peg, from_peg)
+    return moves + 1
+
+total = hanoi(3, "A", "C", "B")
+print(f"total moves: {total}")`,
+  },
+  {
+    id: "cpp-binary-search",
+    name: "Binary Search",
+    description: "Halve the search space each step — O(log n)",
+    language: "cpp",
+    code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int data[] = {2, 5, 8, 12, 16, 23, 38, 56};
+    int n = 8;
+    int target = 23;
+
+    int low = 0;
+    int high = n - 1;
+    int found = -1;
+
+    while (low <= high) {
+        int mid = low + (high - low) / 2;
+        cout << "checking index " << mid << endl;
+        if (data[mid] == target) {
+            found = mid;
+            break;
+        } else if (data[mid] < target) {
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+
+    cout << "found at index " << found << endl;
+    return 0;
+}`,
+  },
+  {
+    id: "cpp-selection-sort",
+    name: "Selection Sort",
+    description: "Find the minimum, swap it to the front — O(n^2)",
+    language: "cpp",
+    code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int arr[] = {64, 25, 12, 22, 11};
+    int n = 5;
+
+    for (int i = 0; i < n - 1; i++) {
+        int minIdx = i;
+        for (int j = i + 1; j < n; j++) {
+            if (arr[j] < arr[minIdx]) {
+                minIdx = j;
+            }
+        }
+        int temp = arr[i];
+        arr[i] = arr[minIdx];
+        arr[minIdx] = temp;
+        cout << "pass " << i + 1 << ": min is " << arr[i] << endl;
+    }
+
+    cout << "sorted!" << endl;
+    return 0;
+}`,
+  },
+  {
+    id: "cpp-matrix-multiply",
+    name: "Matrix Multiply",
+    description: "Triple nested loops over 2D arrays — O(n^3)",
+    language: "cpp",
+    code: `#include <iostream>
+using namespace std;
+
+int main() {
+    int A[2][2] = {{1, 2}, {3, 4}};
+    int B[2][2] = {{5, 6}, {7, 8}};
+    int C[2][2] = {{0, 0}, {0, 0}};
+
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            int sum = 0;
+            for (int k = 0; k < 2; k++) {
+                sum += A[i][k] * B[k][j];
+            }
+            C[i][j] = sum;
+            cout << "C[" << i << "][" << j << "] = " << sum << endl;
+        }
+    }
+
+    cout << "done!" << endl;
+    return 0;
+}`,
+  },
+  {
+    id: "cpp-gcd",
+    name: "GCD (Euclid recursion)",
+    description: "One self-call per level — linear recursion",
+    language: "cpp",
+    code: `#include <iostream>
+using namespace std;
+
+int gcd(int a, int b) {
+    if (b == 0) {
+        return a;
+    }
+    cout << "gcd(" << a << ", " << b << ")" << endl;
+    return gcd(b, a % b);
+}
+
+int main() {
+    cout << gcd(48, 18) << endl;
+    return 0;
+}`,
+  },
 ];
