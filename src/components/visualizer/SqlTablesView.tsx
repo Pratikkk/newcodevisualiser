@@ -5,7 +5,6 @@ import { SqlPipelineStage, SqlRunResult, SqlStep, SqlTable } from "@/lib/sql-eng
 import {
   Database,
   Table2,
-  ScanSearch,
   Trash2,
   PlusCircle,
   Sparkle,
@@ -285,60 +284,6 @@ function TableCard({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Result set for SELECT statements                                           */
-/* -------------------------------------------------------------------------- */
-
-function ResultSet({ step }: { step: SqlStep }) {
-  if (!step.resultRows || !step.resultColumns) return null;
-  return (
-    <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-sm">
-      <div className="flex items-center gap-2 border-b border-zinc-700/60 px-3 py-2">
-        <ScanSearch className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />
-        <span className="font-mono text-xs font-semibold text-zinc-200">Result set</span>
-        <span className="ml-auto rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-          {step.resultRows.length} {step.resultRows.length === 1 ? "row" : "rows"}
-        </span>
-      </div>
-      <div className="max-h-56 overflow-y-auto fc-scroll">
-        <table className="w-full border-collapse font-mono text-xs" aria-label="Query result set">
-          <thead>
-            <tr>
-              {step.resultColumns.map((c) => (
-                <th
-                  key={c}
-                  className="whitespace-nowrap border-b border-zinc-700 px-3 py-1.5 text-left font-semibold text-zinc-400"
-                >
-                  {c}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {step.resultRows.map((row, ri) => (
-              <tr key={ri} className="hover:bg-zinc-800/60">
-                {row.map((cell, ci) => (
-                  <td
-                    key={ci}
-                    className={`whitespace-nowrap border-b border-zinc-800 px-3 py-1.5 ${
-                      cell === null ? "italic text-zinc-500" : "text-emerald-300"
-                    }`}
-                  >
-                    {fmtCell(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {step.resultRows.length === 0 && (
-          <p className="px-3 py-3 text-xs text-zinc-500">no matching rows</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
 /* Main view                                                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -346,13 +291,10 @@ export function SqlTablesView({
   run,
   stepIdx,
   onJump,
-  playing = false,
 }: {
   run: SqlRunResult;
   stepIdx: number;
   onJump: (i: number) => void;
-  /** true while playback is running — hides the result-set terminal */
-  playing?: boolean;
 }) {
   const idx = Math.min(Math.max(stepIdx, 0), run.steps.length - 1);
   const step = run.steps[idx];
@@ -443,19 +385,6 @@ export function SqlTablesView({
 
       {/* query pipeline: how rows flow through each clause */}
       {step.pipeline && step.pipeline.length > 0 && <PipelineStrip stages={step.pipeline} />}
-
-      {/* result set for SELECTs — hidden while the visualization is running */}
-      {playing && step.resultRows ? (
-        <div
-          className="flex items-center gap-2 rounded-xl border border-zinc-200 border-dashed bg-zinc-50 px-3 py-2 text-xs text-zinc-400"
-          role="status"
-        >
-          <ScanSearch className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          Result set hidden during playback — pause or scrub to inspect it
-        </div>
-      ) : (
-        <ResultSet step={step} />
-      )}
 
       {/* tables */}
       <div className="min-h-0 flex-1 overflow-y-auto fc-scroll">
