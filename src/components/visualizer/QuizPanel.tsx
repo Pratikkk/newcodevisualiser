@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -25,19 +25,23 @@ interface Props {
   code: string;
   language: string;
   output: string[];
+  /** fired once per generated quiz, after the last question is answered */
+  onComplete?: (correct: number, total: number) => void;
 }
 
-export function QuizPanel({ code, language, output }: Props) {
+export function QuizPanel({ code, language, output, onComplete }: Props) {
   const [questions, setQuestions] = useState<QuizQuestion[] | null>(null);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const reportedRef = useRef(false);
 
   const generate = async () => {
     setLoading(true);
     setError("");
     setQuestions(null);
     setAnswers({});
+    reportedRef.current = false;
     try {
       const res = await fetch("/api/quiz", {
         method: "POST",
@@ -59,6 +63,15 @@ export function QuizPanel({ code, language, output }: Props) {
     ? Object.entries(answers).filter(([i, a]) => questions[Number(i)]?.answer === a).length
     : 0;
   const allAnswered = questions !== null && answeredCount === questions.length;
+
+  // report the finished quiz once per generated quiz
+  useEffect(() => {
+    if (allAnswered && !reportedRef.current) {
+      reportedRef.current = true;
+      onComplete?.(correctCount, questions?.length ?? 0);
+    }
+    if (!allAnswered) reportedRef.current = false;
+  }, [allAnswered, correctCount, questions, onComplete]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

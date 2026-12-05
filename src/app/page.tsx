@@ -26,6 +26,18 @@ import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
 import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
+import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
+import {
+  applyEvents,
+  getDailyChallenge,
+  levelForXp,
+  loadLearning,
+  saveLearning,
+  todayISO,
+  EMPTY_LEARNING,
+  type LearningState,
+  type XpEvent,
+} from "@/lib/learning";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -146,6 +158,44 @@ export default function Home() {
   const outputRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
+  // ------------------------- learning & engagement -------------------------
+  const [sideTab, setSideTab] = useState("vars");
+  const [learning, setLearning] = useState<LearningState>(EMPTY_LEARNING);
+  const learningRef = useRef(learning);
+  learningRef.current = learning;
+
+  // apply XP events, persist progress and toast achievements / level ups
+  const award = useCallback(
+    (events: XpEvent[]) => {
+      if (events.length === 0) return;
+      const res = applyEvents(learningRef.current, events);
+      learningRef.current = res.state;
+      setLearning(res.state);
+      saveLearning(res.state);
+      if (res.unlockedAchievements.length > 0) {
+        toast({
+          title:
+            res.unlockedAchievements.length === 1
+              ? `Achievement unlocked: ${res.unlockedAchievements[0].title}`
+              : `${res.unlockedAchievements.length} achievements unlocked!`,
+          description: res.unlockedAchievements.map((a) => a.title).join(" · "),
+        });
+      } else if (res.leveledUpTo) {
+        toast({
+          title: `Level up — you are now level ${res.leveledUpTo}`,
+          description: `+${res.gainedXp} XP earned. Keep exploring to level up again.`,
+        });
+      }
+    },
+    [toast],
+  );
+
+  // restore saved learning progress after mount (no SSR data, so no
+  // hydration mismatch)
+  useEffect(() => {
+    setLearning(loadLearning());
+  }, []);
+
   const steps = useMemo(() => result?.steps ?? [], [result]);
   const flow = result?.flow;
   const currentStep = steps.length > 0 ? steps[Math.min(stepIdx, steps.length - 1)] : null;
@@ -179,12 +229,13 @@ export default function Home() {
         setResult(aiTraceToResult(data.trace));
       }
       setVizCode(src);
+      award([{ type: "visualize", language: lang }]);
     } catch (e) {
       setAnalyzeError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setAnalyzing(false);
     }
-  }, []);
+  }, [award]);
 
   // restore a shared link (#s=...) or the locally saved draft on first mount
   useEffect(() => {
@@ -342,15 +393,18 @@ export default function Home() {
     setPausedByBreakpoint(false);
   }, []);
 
-  const toggleBreakpoint = useCallback((line: number) => {
-    if (!line || line <= 0) return;
-    setBreakpoints((prev) => {
-      const next = new Set(prev);
-      if (next.has(line)) next.delete(line);
+  const toggleBreakpoint = useCallback(
+    (line: number) => {
+      if (!line || line <= 0) return;
+      const had = breakpoints.has(line);
+      const next = new Set(breakpoints);
+      if (had) next.delete(line);
       else next.add(line);
-      return next;
-    });
-  }, []);
+      setBreakpoints(next);
+      if (!had) award([{ type: "breakpoint" }]);
+    },
+    [breakpoints, award],
+  );
 
   // indexes of steps that produced console output (for timeline markers + jumps)
   const outputIdxs = useMemo(() => {
@@ -401,12 +455,14 @@ export default function Home() {
   }, [steps, stepIdx, flow, predictMode, pendingQ, stop]);
 
   const resolvePrediction = (correct: boolean) => {
+    const streak = correct ? predScore.streak + 1 : 0;
     setPredScore((s) => ({
       correct: s.correct + (correct ? 1 : 0),
       wrong: s.wrong + (correct ? 0 : 1),
-      streak: correct ? s.streak + 1 : 0,
-      best: Math.max(s.best, correct ? s.streak + 1 : 0),
+      streak,
+      best: Math.max(s.best, streak),
     }));
+    award([{ type: "predict", correct, streak }]);
     setPendingQ(null);
     stop();
     setStepIdx((i) => Math.min(i + 1, steps.length - 1));
@@ -503,13 +559,17 @@ export default function Home() {
     return out;
   }, [steps]);
 
-  // changed variables vs previous step
+  // changed variables vs previous step (clamped so a fresh, shorter trace can
+  // never crash while an old stepIdx is still applied)
   const changedNames = useMemo(() => {
-    if (!currentStep || stepIdx <= 0) return new Set<string>();
-    const prev = new Map(steps[stepIdx - 1].vars.map((v) => [v.name, v.value]));
+    const clamped = Math.min(stepIdx, steps.length - 1);
+    if (!currentStep || clamped <= 0) return new Set<string>();
+    const prev = steps[clamped - 1]?.vars;
+    if (!prev) return new Set<string>();
+    const before = new Map(prev.map((v) => [v.name, v.value]));
     const changed = new Set<string>();
     for (const v of currentStep.vars) {
-      if (prev.get(v.name) !== v.value) changed.add(v.name);
+      if (before.get(v.name) !== v.value) changed.add(v.name);
     }
     return changed;
   }, [currentStep, steps, stepIdx]);
@@ -524,6 +584,40 @@ export default function Home() {
   );
 
   const langSamples = useMemo(() => SAMPLES.filter((s) => s.language === language), [language]);
+
+  // --------------------------- learning & engagement ------------------------
+  // featured sample for today, rotating through the library each calendar day
+  const dailyChallenge = useMemo(
+    () =>
+      getDailyChallenge(
+        SAMPLES.map((s) => ({
+          sampleId: s.id,
+          title: s.title,
+          language: s.language,
+          code: s.code,
+        })),
+      ),
+    [],
+  );
+  const dailyDone = learning.stats.dailyCompleted.includes(todayISO());
+  const challengeLoaded =
+    dailyChallenge !== undefined &&
+    vizCode.trim() === dailyChallenge.code.trim() &&
+    language === dailyChallenge.language;
+
+  // reaching the final step completes a run (once per program) and, when the
+  // program matches today's daily challenge, completes the challenge
+  const completedRunRef = useRef("");
+  useEffect(() => {
+    if (steps.length < 2) return;
+    const last = Math.min(stepIdx, steps.length - 1);
+    if (last !== steps.length - 1) return;
+    if (completedRunRef.current === vizCode) return;
+    completedRunRef.current = vizCode;
+    const events: XpEvent[] = [{ type: "complete-run" }];
+    if (challengeLoaded) events.push({ type: "daily-challenge" });
+    award(events);
+  }, [stepIdx, steps, vizCode, challengeLoaded, award]);
 
   // --------------------------- execution insights ---------------------------
   const insights = useMemo(() => {
@@ -560,11 +654,13 @@ export default function Home() {
 
   const copyShareLink = useCallback(() => {
     const url = buildShareUrl(language, code);
-    const done = () =>
+    const done = () => {
+      award([{ type: "share" }]);
       toast({
         title: "Share link copied",
         description: "Anyone with this link sees your exact code on this visualizer.",
       });
+    };
     if (navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText(url)
@@ -577,7 +673,7 @@ export default function Home() {
       window.location.hash = `s=${url.split("#s=")[1]}`;
       done();
     }
-  }, [language, code, toast]);
+  }, [language, code, toast, award]);
 
   const exportReport = useCallback(() => {
     if (steps.length === 0) return;
@@ -855,6 +951,18 @@ export default function Home() {
                 </div>
                 )}
                 <div className="flex items-center gap-1 border-l border-zinc-200 pl-3">
+                  <button
+                    onClick={() => setSideTab("progress")}
+                    className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-emerald-700"
+                    aria-label="Open learning progress"
+                    title={`Learning progress — level ${levelForXp(learning.xp).level} (${levelForXp(learning.xp).title}), ${learning.streakDays}-day streak`}
+                  >
+                    <Flame
+                      className={`h-3.5 w-3.5 ${learning.streakDays > 0 ? "text-amber-500" : "text-zinc-400"}`}
+                      aria-hidden
+                    />
+                    <span className="font-mono">LVL {levelForXp(learning.xp).level}</span>
+                  </button>
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1310,8 +1418,8 @@ export default function Home() {
           {/* ---------------------------- right: inspector ---------------------------- */}
           <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
-              <Tabs defaultValue="vars" className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="flex h-9 w-full items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-8 sm:overflow-visible">
+              <Tabs value={sideTab} onValueChange={setSideTab} className="flex min-h-0 flex-1 flex-col gap-3">
+                <TabsList className="flex h-9 w-full items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-9 sm:overflow-visible">
                   <TabsTrigger value="vars" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
                   <TabsTrigger value="console" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
                   <TabsTrigger value="memory" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
@@ -1320,6 +1428,7 @@ export default function Home() {
                   <TabsTrigger value="complexity" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Time complexity">Big-O</TabsTrigger>
                   <TabsTrigger value="quiz" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Quiz mode">Quiz</TabsTrigger>
                   <TabsTrigger value="ai" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
+                  <TabsTrigger value="progress" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Learning progress">Progress</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="vars" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
@@ -1427,7 +1536,13 @@ export default function Home() {
                 </TabsContent>
 
                 <TabsContent value="quiz" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
-                  <QuizPanel key={vizCode} code={vizCode} language={language} output={allOutputs} />
+                  <QuizPanel
+                    key={vizCode}
+                    code={vizCode}
+                    language={language}
+                    output={allOutputs}
+                    onComplete={(correct, total) => award([{ type: "quiz", correct, total }])}
+                  />
                 </TabsContent>
 
                 <TabsContent value="ai" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
@@ -1441,6 +1556,23 @@ export default function Home() {
                     nodeKind={activeNodeId && flow?.nodes.get(activeNodeId)?.kind}
                     vars={currentStep?.vars ?? []}
                     output={outputsSoFar}
+                  />
+                </TabsContent>
+
+                <TabsContent value="progress" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <ProgressPanel
+                    learning={learning}
+                    challenge={
+                      dailyChallenge
+                        ? {
+                            title: dailyChallenge.title,
+                            language: langLabel(dailyChallenge.language),
+                            done: dailyDone,
+                            loaded: challengeLoaded,
+                          }
+                        : undefined
+                    }
+                    onLoadChallenge={() => dailyChallenge && loadSample(dailyChallenge.sampleId)}
                   />
                 </TabsContent>
               </Tabs>
