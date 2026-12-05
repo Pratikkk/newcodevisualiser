@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
+import { NodeBadge, VisualState } from "@/lib/visual-state";
 import { Button } from "@/components/ui/button";
 
 interface Geom {
@@ -143,19 +144,36 @@ export function edgeGeometry(edge: { kind: string }, from: Geom, to: Geom): { d:
   }
 }
 
+function badgeColors(tone: NodeBadge["tone"]): { fill: string; stroke: string; text: string } {
+  switch (tone) {
+    case "true":
+      return { fill: "#d1fae5", stroke: "#059669", text: "#065f46" };
+    case "false":
+      return { fill: "#ffe4e6", stroke: "#e11d48", text: "#9f1239" };
+    case "count":
+      return { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" };
+    case "out":
+      return { fill: "#047857", stroke: "#047857", text: "#ecfdf5" };
+    case "value":
+      return { fill: "#334155", stroke: "#334155", text: "#e2e8f0" };
+  }
+}
+
 interface Props {
   flow: Flowchart;
   activeNodeId: string | null;
   visitedIds: Set<string>;
   selectedNodeId: string | null;
   onSelect: (id: string) => void;
+  /** derived badges + traversed-edge trail (see computeVisualState) */
+  visual?: VisualState;
 }
 
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 1.25;
 
-export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId, onSelect }: Props) {
+export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId, onSelect, visual }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [panning, setPanning] = useState(false);
@@ -329,13 +347,38 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           const { d, lp } = edgeGeometry(edge, from, to);
           const isActive =
             (activeNodeId != null && (edge.from === activeNodeId || edge.to === activeNodeId)) ?? false;
+          const isTrail =
+            !isActive && visual?.traversedEdges.has(edge.id) === true &&
+            (edge.kind === "main" || edge.kind === "false");
           const stroke =
-            edge.kind === "loop" ? "#f59e0b" : edge.kind === "break" ? "#fb7185" : isActive ? "#059669" : "#a8a29e";
-          const marker = edge.kind === "loop" ? "url(#arrow-loop)" : edge.kind === "break" ? "url(#arrow-break)" : isActive ? "url(#arrow-active)" : "url(#arrow)";
+            edge.kind === "loop"
+              ? "#f59e0b"
+              : edge.kind === "break"
+                ? "#fb7185"
+                : isActive
+                  ? "#059669"
+                  : isTrail
+                    ? "#34d399"
+                    : "#a8a29e";
+          const marker =
+            edge.kind === "loop"
+              ? "url(#arrow-loop)"
+              : edge.kind === "break"
+                ? "url(#arrow-break)"
+                : isActive || isTrail
+                  ? "url(#arrow-active)"
+                  : "url(#arrow)";
           const dash = edge.kind === "loop" || edge.kind === "break" ? "6 4" : undefined;
           return (
             <g key={edge.id}>
-              <path d={d} fill="none" stroke={stroke} strokeWidth={isActive ? 2.4 : 1.6} markerEnd={marker} strokeDasharray={dash} />
+              <path
+                d={d}
+                fill="none"
+                stroke={stroke}
+                strokeWidth={isActive ? 2.4 : isTrail ? 2 : 1.6}
+                markerEnd={marker}
+                strokeDasharray={dash}
+              />
               {edge.label && lp && (
                 <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} className={edge.label === "true" ? "fill-emerald-600" : "fill-rose-500"}>
                   {edge.label === "true" ? "T" : "F"}
@@ -418,6 +461,40 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                   {ln}
                 </text>
               ))}
+              {/* value badges: decision result / iteration count / printed / computed value */}
+              {(() => {
+                const pills = visual?.badges.get(node.id);
+                if (!pills || pills.length === 0) return null;
+                const pillH = 17;
+                const gap = 5;
+                const fs = 10;
+                const widths = pills.map((p) => p.text.length * 5.7 + 14);
+                const total = widths.reduce((a, b) => a + b, 0) + gap * (pills.length - 1);
+                let px = g.cx - total / 2;
+                const py = g.bottom + 9;
+                return pills.map((p, i) => {
+                  const w = widths[i];
+                  const x = px;
+                  px += w + gap;
+                  const col = badgeColors(p.tone);
+                  return (
+                    <g key={`badge-${i}`} className="pointer-events-none select-none">
+                      <rect x={x} y={py} width={w} height={pillH} rx={pillH / 2} fill={col.fill} stroke={col.stroke} strokeWidth={1} />
+                      <text
+                        x={x + w / 2}
+                        y={py + pillH / 2 + 3.5}
+                        textAnchor="middle"
+                        fontSize={fs}
+                        fontWeight={700}
+                        fill={col.text}
+                        fontFamily="var(--font-geist-mono), ui-monospace, monospace"
+                      >
+                        {p.text}
+                      </text>
+                    </g>
+                  );
+                });
+              })()}
             </g>
           );
         })}

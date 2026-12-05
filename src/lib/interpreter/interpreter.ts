@@ -21,6 +21,8 @@ export interface ExecStep {
   output?: string;
   error?: string;
   stack?: StackFrame[];
+  /** for decision-node steps: the evaluated boolean of the condition */
+  decisionValue?: boolean;
 }
 
 export interface StackFrame {
@@ -149,7 +151,7 @@ class Tracer {
     this.curEnv = env;
   }
 
-  push(nodeId: string, desc: string, line: number, output?: string, error?: string) {
+  push(nodeId: string, desc: string, line: number, output?: string, error?: string, decisionValue?: boolean) {
     if (this.steps.length >= MAX_STEPS) {
       throw new RuntimeErrorX(
         "This program generates too many steps to visualize (limit 4000). Try smaller loops or input values.",
@@ -171,7 +173,7 @@ class Tracer {
         vars.push({ name, value: formatValue(entry.value), scope: sc.label });
       }
     }
-    this.steps.push({ nodeId, desc, line, vars, output, error, stack: [...this.stack] });
+    this.steps.push({ nodeId, desc, line, vars, output, error, stack: [...this.stack], decisionValue });
   }
 }
 
@@ -308,7 +310,7 @@ class Interpreter {
       case "If": {
         const test = this.evalExpr(stmt.test, env);
         const truthy = Boolean(test);
-        this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(truthy)}`, stmt.line);
+        this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(truthy)}`, stmt.line, undefined, undefined, truthy);
         if (truthy) {
           this.execSeq(stmt.cons, env);
         } else if (stmt.alt) {
@@ -320,7 +322,7 @@ class Interpreter {
       case "While": {
         while (true) {
           const test = stmt.test ? this.evalExpr(stmt.test, env) : true;
-          this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line);
+          this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
           if (!test) break;
           try {
             this.execSeq(stmt.body, env);
@@ -337,7 +339,7 @@ class Interpreter {
         if (stmt.init) this.execStmt(stmt.init, env);
         while (true) {
           const test = stmt.test ? this.evalExpr(stmt.test, env) : true;
-          this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line);
+          this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
           if (!test) break;
           try {
             this.execSeq(stmt.body, env);

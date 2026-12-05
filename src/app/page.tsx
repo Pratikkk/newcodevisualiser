@@ -10,6 +10,7 @@ import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { buildShareUrl, decodeShare } from "@/lib/share";
 import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
 import { analyzeComplexity, ComplexityReport } from "@/lib/complexity";
+import { computeVisualState } from "@/lib/visual-state";
 import { classifyStepSound, sfx } from "@/lib/sounds";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
@@ -214,6 +215,10 @@ export default function Home() {
             typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
           setLanguage(lang);
           setCode(payload.c);
+          // visualize the restored draft so the canvas matches the editor
+          if (lang === "javascript" || lang === "sql") {
+            visualize(payload.c, lang);
+          }
         }
       }
     } catch {
@@ -483,6 +488,12 @@ export default function Home() {
 
   const activeLine = currentStep && currentStep.line > 0 ? currentStep.line : null;
   const parseErrorLine = result?.parseError?.line ?? null;
+
+  // derived on-node badges + traversed-edge trail for the flowchart canvas
+  const visual = useMemo(
+    () => computeVisualState(steps, Math.min(stepIdx, steps.length - 1), flow ?? undefined),
+    [steps, stepIdx, flow],
+  );
 
   const langSamples = useMemo(() => SAMPLES.filter((s) => s.language === language), [language]);
 
@@ -794,6 +805,12 @@ export default function Home() {
                   <span className="flex items-center gap-1">
                     <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
                   </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-4 rounded-full bg-emerald-300" /> trail
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block rounded-full bg-slate-600 px-1.5 text-[9px] font-bold leading-4 text-slate-100">7</span> value
+                  </span>
                 </div>
                 )}
                 {isSql && (
@@ -945,6 +962,7 @@ export default function Home() {
                         visitedIds={visitedIds}
                         selectedNodeId={selectedNodeId}
                         onSelect={handleNodeClick}
+                        visual={visual}
                       />
                     ) : null}
                   </div>
@@ -1236,9 +1254,10 @@ export default function Home() {
                               </span>
                             </div>
                             <code
+                              key={`${v.scope}-${v.name}-val-${stepIdx}`}
                               className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-sm ${
                                 changedNames.has(v.name)
-                                  ? "bg-amber-200/70 text-amber-900"
+                                  ? "bg-amber-200/70 text-amber-900 var-change"
                                   : "bg-zinc-100 text-zinc-600"
                               }`}
                             >

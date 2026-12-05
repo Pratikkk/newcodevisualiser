@@ -173,6 +173,27 @@
 .sql-stage-in {
   animation: sql-row-in 0.35s ease-out;
 }
+
+/* variable change flash (Vars panel / Memory panel values) */
+@keyframes var-flash {
+  0% {
+    background-color: #fcd34d; /* amber-300 */
+    box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.3);
+  }
+  100% {
+    background-color: rgb(254 243 199 / 0.75); /* amber-200/75 */
+    box-shadow: none;
+  }
+}
+.var-change {
+  animation: var-flash 0.9s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .var-change {
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .sql-row-add,
   .sql-row-upd,
