@@ -16,6 +16,10 @@
 // WHERE expressions: =, !=, <>, <, <=, >, >=, AND, OR, NOT, parentheses,
 //   IN (...), IS [NOT] NULL, [NOT] LIKE '%pat', literals, column refs, NULL.
 // SELECT aggregates: COUNT(*), COUNT(col), SUM, AVG, MIN, MAX.
+// SELECT ... FROM a [INNER|LEFT [OUTER]] JOIN b ON <condition> [WHERE ...]
+//   [ORDER BY ...] [LIMIT n] — records a join-flow breakdown for the UI.
+// CREATE TABLE columns may carry [PRIMARY KEY] [NOT NULL] [UNIQUE] [DEFAULT v]
+//   and [REFERENCES other [(col)]] — the schema (PK/FK) is surfaced to the UI.
 // ---------------------------------------------------------------------------
 
 import { CompileResult, ExecStep } from "@/lib/interpreter";
@@ -28,6 +32,16 @@ export interface SqlTable {
   /** declared SQL type per column, if any (e.g. INT, TEXT) */
   types?: string[];
   rows: SqlValue[][];
+  /** columns tagged PRIMARY KEY in the DDL */
+  pk?: string[];
+  /** foreign keys declared with REFERENCES in the DDL */
+  fks?: SqlForeignKey[];
+}
+
+export interface SqlForeignKey {
+  col: string;
+  refTable: string;
+  refCol?: string;
 }
 
 /** One clause-level stage of how a statement processed the rows. */
@@ -57,6 +71,27 @@ export interface SqlChange {
 
 export type SqlKind = "create" | "insert" | "select" | "update" | "delete" | "drop";
 
+/** Row-matching breakdown for a SELECT that used a JOIN. */
+export interface SqlJoinInfo {
+  type: "inner" | "left";
+  leftTable: string;
+  rightTable: string;
+  /** raw ON condition text */
+  on: string;
+  leftRows: number;
+  rightRows: number;
+  /** combined rows emitted by the join (before WHERE) */
+  pairs: number;
+  /** left rows with at least one match */
+  matchedLeft: number;
+  /** left rows with no match */
+  unmatchedLeft: number;
+  /** NULL-padded rows added by a LEFT JOIN */
+  nullPadded: number;
+  /** match count per left row (aligned with the left table row order) */
+  leftMatchCounts: number[];
+}
+
 export interface SqlStep {
   /** 1-based line the statement starts on */
   line: number;
@@ -70,6 +105,8 @@ export interface SqlStep {
   resultRows?: SqlValue[][];
   /** clause-by-clause breakdown of how many rows flowed through each stage */
   pipeline?: SqlPipelineStage[];
+  /** present when the statement executed a JOIN */
+  join?: SqlJoinInfo;
   /** full database snapshot AFTER this statement */
   db: SqlTable[];
   change?: SqlChange;
@@ -101,6 +138,14 @@ const KEYWORDS = new Set([
   "SET", "DELETE", "DROP", "AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "ORDER",
   "BY", "ASC", "DESC", "LIMIT", "PRIMARY", "KEY", "IF", "EXISTS", "INT", "TEXT",
   "REAL", "INTEGER", "VARCHAR", "BOOLEAN", "TRUE", "FALSE", "AS",
+  // joins
+  "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "ON", "CROSS",
+  // schema / constraints
+  "REFERENCES", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT", "DEFAULT", "CASCADE",
+  "AUTOINCREMENT", "AUTO_INCREMENT",
+  // extra common types
+  "DOUBLE", "FLOAT", "DECIMAL", "NUMERIC", "BIGINT", "SMALLINT", "CHAR", "SERIAL",
+  "TIMESTAMP", "DATETIME", "DATE", "TIME", "JSON", "BLOB", "UUID",
 ]);
 
 function tokenize(s: string): Tok[] {
@@ -265,6 +310,13 @@ function parseOperand(p: Parser): Operand {
     if (up === "NULL") return { val: null };
     if (up === "TRUE") return { bool: true };
     if (up === "FALSE") return { bool: false };
+    // qualified column reference like users.id
+    if (p.isPunc(".")) {
+      p.next();
+      const part = p.next();
+      if (part.t !== "word") throw new SqlError(`Expected a column name after "."`);
+      return { col: `${t.v}.${part.v}` };
+    }
     // treat any other word as a column reference
     return { col: t.v };
   }
@@ -353,14 +405,32 @@ function parseOr(p: Parser): Pred {
 
 // ----------------------------- evaluation -----------------------------------
 
-function resolveOperand(op: Operand, columns: string[], row: SqlValue[]): SqlValue | boolean {
+function resolveOperand(
+  op: Operand,
+  columns: string[],
+  row: SqlValue[],
+  resolver?: (n: string) => number,
+): SqlValue | boolean {
   if (op.col !== undefined) {
-    const idx = columns.findIndex((c) => c.toLowerCase() === op.col!.toLowerCase());
+    const idx = resolver
+      ? resolver(op.col)
+      : columns.findIndex((c) => c.toLowerCase() === op.col!.toLowerCase());
     if (idx < 0) throw new SqlError(`Unknown column "${op.col}"`);
     return row[idx] ?? null;
   }
   if (op.bool !== undefined) return op.bool;
   return op.val ?? null;
+}
+
+/** Column lookup that supports qualified "table.col" names via an optional resolver. */
+function colIndexOf(columns: string[], name: string, resolver?: (n: string) => number): number {
+  if (resolver) {
+    const i = resolver(name);
+    if (i >= 0) return i;
+  }
+  const i = columns.findIndex((c) => c.toLowerCase() === name.toLowerCase());
+  if (i < 0) throw new SqlError(`Unknown column "${name}"`);
+  return i;
 }
 
 function likeToRegex(pattern: string): RegExp {
@@ -377,12 +447,12 @@ function numbersEq(a: SqlValue, b: SqlValue): boolean {
   return String(a) === String(b);
 }
 
-function evalPred(pred: Pred, columns: string[], row: SqlValue[]): boolean {
-  if (pred.type === "and") return pred.parts.every((q) => evalPred(q, columns, row));
-  if (pred.type === "or") return pred.parts.some((q) => evalPred(q, columns, row));
-  if (pred.type === "not") return !evalPred(pred.parts[0], columns, row);
+function evalPred(pred: Pred, columns: string[], row: SqlValue[], resolver?: (n: string) => number): boolean {
+  if (pred.type === "and") return pred.parts.every((q) => evalPred(q, columns, row, resolver));
+  if (pred.type === "or") return pred.parts.some((q) => evalPred(q, columns, row, resolver));
+  if (pred.type === "not") return !evalPred(pred.parts[0], columns, row, resolver);
 
-  const left = resolveOperand(pred.left, columns, row);
+  const left = resolveOperand(pred.left, columns, row, resolver);
   switch (pred.type) {
     case "isnull": {
       const isNull = left === null;
@@ -403,7 +473,7 @@ function evalPred(pred: Pred, columns: string[], row: SqlValue[]): boolean {
     }
     case "cmp": {
       if (pred.op === "truthy") return left !== null && left !== false && left !== 0;
-      const right = resolveOperand(pred.right!, columns, row);
+      const right = resolveOperand(pred.right!, columns, row, resolver);
       if (left === null || right === null) return false; // SQL NULL semantics
       switch (pred.op) {
         case "=":
@@ -507,6 +577,8 @@ function snapshot(db: SqlTable[]): SqlTable[] {
     columns: [...t.columns],
     types: t.types ? [...t.types] : undefined,
     rows: t.rows.map((r) => [...r]),
+    pk: t.pk ? [...t.pk] : undefined,
+    fks: t.fks ? t.fks.map((f) => ({ ...f })) : undefined,
   }));
 }
 
@@ -530,6 +602,16 @@ function findTable(db: SqlTable[], name: string, p: Parser): SqlTable {
   return t;
 }
 
+/** Column name, optionally table-qualified: name or table.name */
+function parseColumnName(p: Parser): string {
+  const first = p.expectIdent();
+  if (p.isPunc(".")) {
+    p.next();
+    return `${first}.${p.expectIdent()}`;
+  }
+  return first;
+}
+
 function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
   p.expectKw("TABLE");
   const ifNotExists = p.isKw("IF") && (() => (p.next(), p.expectKw("NOT"), p.expectKw("EXISTS"), true))();
@@ -537,19 +619,114 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
   p.expectPunc("(");
   const columns: string[] = [];
   const types: string[] = [];
+  const pk: string[] = [];
+  const fks: SqlForeignKey[] = [];
+
+  // skip a balanced "(...)" group, e.g. VARCHAR(50) or DECIMAL(10,2)
+  const skipParens = () => {
+    if (!p.isPunc("(")) return;
+    let depth = 0;
+    do {
+      const t = p.next();
+      if (t.t === "punc" && t.v === "(") depth++;
+      else if (t.t === "punc" && t.v === ")") depth--;
+    } while (depth > 0);
+  };
+
   for (;;) {
-    const col = p.expectIdent();
-    // optional type keyword(s)
-    let type = "";
-    while (p.peek() && p.peek()!.t === "word" && !p.isPunc(",") && !p.isPunc(")")) {
-      const w = p.peek()!.v.toUpperCase();
-      if (KEYWORDS.has(w) && w !== "PRIMARY" && w !== "NOT" && w !== "KEY" && !AGG_FUNCS.has(w)) {
+    // table-level constraints: PRIMARY KEY (a, b) / FOREIGN KEY (c) REFERENCES t (c)
+    if (p.isKw("PRIMARY")) {
+      p.next();
+      p.expectKw("KEY");
+      p.expectPunc("(");
+      for (;;) {
+        pk.push(p.expectIdent());
+        if (!p.eatPunc(",")) break;
+      }
+      p.expectPunc(")");
+      if (!p.eatPunc(",")) break;
+      continue;
+    }
+    if (p.isKw("FOREIGN")) {
+      p.next();
+      p.expectKw("KEY");
+      p.expectPunc("(");
+      const fkCol = p.expectIdent();
+      p.expectPunc(")");
+      p.expectKw("REFERENCES");
+      const refTable = p.expectIdent();
+      let refCol: string | undefined;
+      if (p.eatPunc("(")) {
+        refCol = p.expectIdent();
+        p.expectPunc(")");
+      }
+      fks.push({ col: fkCol, refTable, refCol });
+      if (!p.eatPunc(",")) break;
+      continue;
+    }
+    if (p.isKw("UNIQUE") || p.isKw("CHECK") || p.isKw("CONSTRAINT")) {
+      // skip tokens up to the next top-level comma or closing paren
+      let depth = 0;
+      for (;;) {
+        const t = p.peek();
+        if (!t) break;
+        if (depth === 0 && t.t === "punc" && (t.v === "," || t.v === ")")) break;
         p.next();
-        type = type ? `${type} ${w}` : w;
+        if (t.t === "punc" && t.v === "(") depth++;
+        if (t.t === "punc" && t.v === ")") depth--;
+      }
+      if (!p.eatPunc(",")) break;
+      continue;
+    }
+    const col = p.expectIdent();
+    // optional type keyword(s) — possibly with (n) or (p,s) parameters.
+    // constraint keywords are never part of the type
+    const NOT_TYPE = new Set([
+      "PRIMARY", "NOT", "KEY", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT", "CONSTRAINT",
+      "FOREIGN", "ON", "AND", "OR", "IN", "LIKE", "IS", "NULL",
+    ]);
+    let type = "";
+    for (;;) {
+      const t = p.peek();
+      if (t && t.t === "word" && !p.isPunc(",") && !p.isPunc(")")) {
+        const w = t.v.toUpperCase();
+        if (KEYWORDS.has(w) && !NOT_TYPE.has(w) && !AGG_FUNCS.has(w)) {
+          p.next();
+          type = type ? `${type} ${w}` : w;
+        } else break;
       } else break;
     }
-    while (p.eatKw("PRIMARY")) p.expectKw("KEY"); // ignore constraints, accept syntax
+    skipParens();
+    let isPk = false;
+    while (p.eatKw("PRIMARY")) {
+      p.expectKw("KEY");
+      isPk = true;
+    }
     while (p.eatKw("NOT")) p.expectKw("NULL");
+    while (p.eatKw("UNIQUE")) {
+      /* accepted, ignored */
+    }
+    if (p.isKw("CHECK")) {
+      p.next();
+      skipParens();
+    }
+    if (p.eatKw("DEFAULT")) p.next(); // skip the default literal
+    if (isPk) pk.push(col);
+    // inline [REFERENCES other [(col)] [ON DELETE ...]]
+    if (p.eatKw("REFERENCES")) {
+      const refTable = p.expectIdent();
+      let refCol: string | undefined;
+      if (p.eatPunc("(")) {
+        refCol = p.expectIdent();
+        p.expectPunc(")");
+      }
+      while (p.isKw("ON")) {
+        p.next(); // ON
+        p.next(); // DELETE / UPDATE
+        p.next(); // CASCADE / SET / ... (best effort)
+      }
+      fks.push({ col, refTable, refCol });
+    }
     columns.push(col);
     types.push(type || "TEXT");
     if (!p.eatPunc(",")) break;
@@ -560,7 +737,10 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
   if (!ifNotExists && db.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
     throw new SqlError(`Table "${name}" already exists`);
   }
-  db.push({ name, columns, types, rows: [] });
+  const created: SqlTable = { name, columns, types, rows: [] };
+  if (pk.length) created.pk = pk;
+  if (fks.length) created.fks = fks;
+  db.push(created);
   return {
     line,
     sql: text,
@@ -668,13 +848,13 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
         p.next();
         p.expectPunc("(");
         let arg = "*";
-        if (!p.eatPunc("*")) arg = p.expectIdent();
+        if (!p.eatPunc("*")) arg = parseColumnName(p);
         p.expectPunc(")");
         let alias: string | undefined;
         if (p.eatKw("AS")) alias = p.expectIdent();
         items.push({ agg, aggArg: arg, alias: alias ?? `${agg.toLowerCase()}(${arg})` });
       } else {
-        const col = p.expectIdent();
+        const col = parseColumnName(p);
         let alias: string | undefined;
         if (p.eatKw("AS")) alias = p.expectIdent();
         items.push({ col, alias: alias ?? col });
@@ -686,6 +866,40 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   const name = p.expectIdent();
   const table = findTable(db, name, p);
 
+  // optional JOIN: FROM a [INNER|LEFT [OUTER]] JOIN b ON <condition>
+  let joinSpec: {
+    type: "inner" | "left";
+    name: string;
+    table: SqlTable;
+    pred: Pred;
+    onText: string;
+  } | null = null;
+  if (p.isKw("INNER") || p.isKw("LEFT") || p.isKw("JOIN")) {
+    let jtype: "inner" | "left" = "inner";
+    if (p.eatKw("LEFT")) {
+      p.eatKw("OUTER");
+      jtype = "left";
+    } else {
+      p.eatKw("INNER");
+    }
+    p.expectKw("JOIN");
+    const jname = p.expectIdent();
+    const jtable = findTable(db, jname, p);
+    p.expectKw("ON");
+    const onText = (() => {
+      const m = /\bon\b/i.exec(text);
+      if (!m) return "";
+      let end = text.length;
+      for (const stop of ["WHERE", "ORDER BY", "LIMIT", "GROUP BY"]) {
+        const si = text.toLowerCase().indexOf(stop.toLowerCase(), m.index + 2);
+        if (si >= 0 && si < end) end = si;
+      }
+      return text.slice(m.index + 2, end).trim().replace(/;$/, "");
+    })();
+    const jpred = parseOr(p);
+    joinSpec = { type: jtype, name: jname, table: jtable, pred: jpred, onText };
+  }
+
   let pred: Pred | null = null;
   if (p.eatKw("WHERE")) pred = parseOr(p);
 
@@ -694,7 +908,7 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   let orderDesc = false;
   if (p.eatKw("ORDER")) {
     p.expectKw("BY");
-    orderCol = p.expectIdent();
+    orderCol = parseColumnName(p);
     if (p.eatKw("DESC")) orderDesc = true;
     else p.eatKw("ASC");
   }
@@ -706,11 +920,86 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   }
   p.expectEnd();
 
+  // Build the working table: for a JOIN this is the combined left×right rows.
+  let vtable = table;
+  let resolver: ((n: string) => number) | undefined;
+  let joinInfo: SqlJoinInfo | undefined;
+  if (joinSpec) {
+    const leftCount = table.columns.length;
+    const combined = [...table.columns];
+    joinSpec.table.columns.forEach((c) => {
+      // disambiguate columns that exist in both tables with table-qualified names
+      combined.push(
+        table.columns.some((x) => x.toLowerCase() === c.toLowerCase())
+          ? `${joinSpec!.name}.${c}`
+          : c,
+      );
+    });
+    const lt = table.name.toLowerCase();
+    const jt = joinSpec.name.toLowerCase();
+    resolver = (nm: string): number => {
+      const exact = combined.findIndex((c) => c.toLowerCase() === nm.toLowerCase());
+      if (exact >= 0) return exact;
+      const dot = nm.indexOf(".");
+      if (dot > 0) {
+        const t = nm.slice(0, dot).toLowerCase();
+        const c = nm.slice(dot + 1).toLowerCase();
+        if (t === lt) {
+          const i = table.columns.findIndex((x) => x.toLowerCase() === c);
+          if (i >= 0) return i;
+        }
+        if (t === jt) {
+          const i = joinSpec!.table.columns.findIndex((x) => x.toLowerCase() === c);
+          if (i >= 0) return leftCount + i;
+        }
+      }
+      return -1;
+    };
+    const joinedRows: SqlValue[][] = [];
+    const leftMatchCounts: number[] = [];
+    let matchedLeft = 0;
+    let unmatchedLeft = 0;
+    let nullPadded = 0;
+    for (const lrow of table.rows) {
+      let m = 0;
+      for (const rrow of joinSpec.table.rows) {
+        const row = [...lrow, ...rrow];
+        if (evalPred(joinSpec.pred, combined, row, resolver)) {
+          joinedRows.push(row);
+          m++;
+        }
+      }
+      if (m > 0) matchedLeft++;
+      else {
+        unmatchedLeft++;
+        if (joinSpec.type === "left") {
+          joinedRows.push([...lrow, ...joinSpec.table.columns.map(() => null)]);
+          nullPadded++;
+        }
+      }
+      leftMatchCounts.push(m);
+    }
+    vtable = { name: table.name, columns: combined, rows: joinedRows };
+    joinInfo = {
+      type: joinSpec.type,
+      leftTable: table.name,
+      rightTable: joinSpec.name,
+      on: joinSpec.onText,
+      leftRows: table.rows.length,
+      rightRows: joinSpec.table.rows.length,
+      pairs: joinedRows.length,
+      matchedLeft,
+      unmatchedLeft,
+      nullPadded,
+      leftMatchCounts,
+    };
+  }
+
   const hasAgg = items.some((it) => it.agg);
   // WHERE filter
   let matched: { idx: number; row: SqlValue[] }[] = [];
-  table.rows.forEach((row, idx) => {
-    if (!pred || evalPred(pred, table.columns, row)) matched.push({ idx, row });
+  vtable.rows.forEach((row, idx) => {
+    if (!pred || evalPred(pred, vtable.columns, row, resolver)) matched.push({ idx, row });
   });
 
   let resultColumns: string[];
@@ -722,8 +1011,7 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
       items.map((it) => {
         const vals = matched.map((m) => {
           if (it.aggArg === "*") return null;
-          const ci = table.columns.findIndex((c) => c.toLowerCase() === it.aggArg!.toLowerCase());
-          if (ci < 0) throw new SqlError(`Unknown column "${it.aggArg}"`);
+          const ci = colIndexOf(vtable.columns, it.aggArg!, resolver);
           return m.row[ci] ?? null;
         });
         const nums = vals.filter((v): v is number => typeof v === "number");
@@ -745,17 +1033,12 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     ];
   } else {
     const colIdxs = star
-      ? table.columns.map((_, i) => i)
-      : items.map((it) => {
-          const ci = table.columns.findIndex((c) => c.toLowerCase() === (it.col ?? "").toLowerCase());
-          if (ci < 0) throw new SqlError(`Unknown column "${it.col}"`);
-          return ci;
-        });
+      ? vtable.columns.map((_, i) => i)
+      : items.map((it) => colIndexOf(vtable.columns, it.col ?? "", resolver));
     // ORDER BY sorts on the SOURCE column so you may order by a column that
     // is not part of the projection (SELECT name ... ORDER BY id works)
     if (orderCol) {
-      const ci = table.columns.findIndex((c) => c.toLowerCase() === orderCol!.toLowerCase());
-      if (ci < 0) throw new SqlError(`Unknown column "${orderCol}"`);
+      const ci = colIndexOf(vtable.columns, orderCol, resolver);
       matched.sort((a, b) => {
         const av = a.row[ci] ?? null;
         const bv = b.row[ci] ?? null;
@@ -768,7 +1051,7 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
         return orderDesc ? -cmp : cmp;
       });
     }
-    resultColumns = star ? table.columns : items.map((it) => it.alias ?? it.col!);
+    resultColumns = star ? vtable.columns : items.map((it) => it.alias ?? it.col!);
     resultRows = matched.map((m) => colIdxs.map((cidx) => m.row[cidx] ?? null));
     if (limit !== null) resultRows = resultRows.slice(0, limit);
   }
@@ -777,11 +1060,19 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   const pipeline: SqlPipelineStage[] = [
     { clause: "FROM", detail: name, rowsIn: table.rows.length, rowsOut: table.rows.length },
   ];
+  if (joinSpec) {
+    pipeline.push({
+      clause: "JOIN",
+      detail: `${joinSpec.type.toUpperCase()} JOIN ${joinSpec.name} ON ${joinSpec.onText || "condition"}`,
+      rowsIn: table.rows.length,
+      rowsOut: vtable.rows.length,
+    });
+  }
   if (pred) {
     pipeline.push({
       clause: "WHERE",
       detail: clauseText(text, "WHERE", ["ORDER BY", "LIMIT"]) || "condition",
-      rowsIn: table.rows.length,
+      rowsIn: vtable.rows.length,
       rowsOut: matched.length,
     });
   }
@@ -817,6 +1108,9 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     });
   }
 
+  const joinNote = joinInfo
+    ? ` — joined ${joinInfo.rightTable} (${joinInfo.matchedLeft}/${joinInfo.leftRows} ${joinInfo.leftTable} rows matched)`
+    : "";
   const whereNote = pred ? " matching the WHERE condition" : "";
   return {
     line,
@@ -824,10 +1118,11 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     kind: "select",
     target: name,
     affected: resultRows.length,
-    desc: `SELECT returned ${resultRows.length} row${resultRows.length === 1 ? "" : "s"} from ${name}${whereNote}`,
+    desc: `SELECT returned ${resultRows.length} row${resultRows.length === 1 ? "" : "s"} from ${name}${joinNote}${whereNote}`,
     resultColumns,
     resultRows,
     pipeline,
+    join: joinInfo,
     db: snapshot(db),
   };
 }

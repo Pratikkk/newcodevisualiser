@@ -24,6 +24,7 @@ import { QuizPanel } from "@/components/visualizer/QuizPanel";
 import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
+import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -64,6 +65,7 @@ import {
   VolumeX,
   Gauge,
   Wand2,
+  Table2,
 } from "lucide-react";
 import {
   Dialog,
@@ -134,6 +136,7 @@ export default function Home() {
   const [breakpoints, setBreakpoints] = useState<Set<number>>(new Set());
   const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [schemaOpen, setSchemaOpen] = useState(false);
   const [loop, setLoop] = useState(false);
   const [narrate, setNarrate] = useState(false);
   const [sfxOn, setSfxOn] = useState(() =>
@@ -828,6 +831,18 @@ export default function Home() {
                   >
                     <FileDown className="h-4 w-4" />
                   </Button>
+                  {isSql && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                      onClick={() => setSchemaOpen(true)}
+                      aria-label="Open schema designer"
+                      title="Schema designer — generate sample data from CREATE TABLE DDL"
+                    >
+                      <Table2 className="h-4 w-4" />
+                    </Button>
+                  )}
                   <Popover>
                     <PopoverTrigger asChild>
                       <Button
@@ -1339,6 +1354,23 @@ export default function Home() {
           </ul>
         </DialogContent>
       </Dialog>
+
+      {/* schema designer (SQL mode): DDL in, sample INSERTs out — mounted on
+          open so the DDL prefill always reflects the current editor code */}
+      {schemaOpen && (
+        <SchemaDesigner
+          open
+          onOpenChange={setSchemaOpen}
+          code={code}
+          onInsert={(inserts) => {
+            setCode((c) => `${c}\n\n${inserts}`);
+            toast({
+              title: "INSERTs appended",
+              description: "The generated rows were added to your editor — click Visualize to run them.",
+            });
+          }}
+        />
+      )}
 
       {/* sticky footer */}
       <footer className="mt-auto border-t border-zinc-200 bg-white">

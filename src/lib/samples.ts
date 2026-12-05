@@ -877,6 +877,46 @@ SELECT name, dept FROM employees WHERE dept IN ('science', 'eng') ORDER BY salar
 SELECT name FROM employees WHERE name LIKE '%a%' OR salary < 100;`,
   },
   {
+    id: "sql-joins",
+    name: "Joins & foreign keys",
+    description: "INNER and LEFT JOIN across two related tables — see which rows match",
+    language: "sql",
+    code: `-- Customers and their orders: watch rows match up in the join flow
+CREATE TABLE customers (
+  id INT PRIMARY KEY,
+  name TEXT,
+  city TEXT
+);
+
+CREATE TABLE orders (
+  id INT PRIMARY KEY,
+  customer_id INT REFERENCES customers(id),
+  item TEXT,
+  amount INT
+);
+
+INSERT INTO customers VALUES
+  (1, 'Ada', 'London'),
+  (2, 'Grace', 'Berlin'),
+  (3, 'Linus', 'Oslo');
+
+INSERT INTO orders VALUES
+  (101, 1, 'keyboard', 45),
+  (102, 1, 'monitor', 180),
+  (103, 2, 'laptop', 900),
+  (104, 4, 'mouse', 25);
+
+-- INNER JOIN: only customers with matching orders appear
+SELECT name, item, amount FROM customers JOIN orders ON customers.id = orders.customer_id;
+
+-- LEFT JOIN: every customer is kept, missing orders become NULLs
+SELECT name, item FROM customers LEFT JOIN orders ON customers.id = orders.customer_id;
+
+-- Joins work with aggregates too
+SELECT COUNT(*) AS total_orders, SUM(amount) AS revenue
+FROM customers JOIN orders ON customers.id = orders.customer_id;`,
+  },
+  {
     id: "sql-aggregates",
     name: "Aggregates",
     description: "COUNT, SUM, AVG, MIN and MAX over a table",
