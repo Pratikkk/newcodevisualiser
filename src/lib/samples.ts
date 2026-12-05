@@ -1,4 +1,4 @@
-export type Language = "javascript" | "python" | "cpp" | "java" | "go" | "ruby";
+export type Language = "javascript" | "python" | "cpp" | "java" | "go" | "ruby" | "sql";
 
 export interface Sample {
   id: string;
@@ -15,6 +15,7 @@ export const LANGUAGES: { id: Language; label: string; hint: string }[] = [
   { id: "java", label: "Java", hint: "AI-simulated step trace" },
   { id: "go", label: "Go", hint: "AI-simulated step trace" },
   { id: "ruby", label: "Ruby", hint: "AI-simulated step trace" },
+  { id: "sql", label: "SQL", hint: "Runs in a mini in-browser database" },
 ];
 
 export const SAMPLES: Sample[] = [
@@ -822,5 +823,82 @@ def countdown(start)
 end
 
 countdown(5)`,
+  },
+  {
+    id: "sql-crud",
+    name: "CRUD basics",
+    description: "Create a table, insert, query, update and delete rows",
+    language: "sql",
+    code: `-- Create a users table and work with it
+CREATE TABLE users (
+  id INT PRIMARY KEY,
+  name TEXT,
+  age INT
+);
+
+INSERT INTO users VALUES (1, 'Ada', 36);
+INSERT INTO users VALUES (2, 'Grace', 45), (3, 'Linus', 55);
+
+SELECT * FROM users;
+
+UPDATE users SET age = 37 WHERE name = 'Ada';
+
+SELECT name, age FROM users WHERE age > 40 ORDER BY age DESC;
+
+DELETE FROM users WHERE id = 3;
+
+SELECT * FROM users;`,
+  },
+  {
+    id: "sql-employees",
+    name: "Filtered queries",
+    description: "WHERE with AND/OR, IN, LIKE, ORDER BY and LIMIT",
+    language: "sql",
+    code: `-- Hiring database: filter and sort
+CREATE TABLE employees (
+  id INT PRIMARY KEY,
+  name TEXT,
+  dept TEXT,
+  salary INT
+);
+
+INSERT INTO employees VALUES
+  (1, 'Ada', 'eng', 120),
+  (2, 'Grace', 'eng', 135),
+  (3, 'Marie', 'science', 110),
+  (4, 'Nikola', 'science', 95),
+  (5, 'Rosalind', 'science', 105),
+  (6, 'Alan', 'eng', 100);
+
+SELECT name, salary FROM employees WHERE dept = 'eng' AND salary >= 110;
+
+SELECT name, dept FROM employees WHERE dept IN ('science', 'eng') ORDER BY salary DESC LIMIT 3;
+
+SELECT name FROM employees WHERE name LIKE '%a%' OR salary < 100;`,
+  },
+  {
+    id: "sql-aggregates",
+    name: "Aggregates",
+    description: "COUNT, SUM, AVG, MIN and MAX over a table",
+    language: "sql",
+    code: `-- Summary statistics over a books table
+CREATE TABLE books (
+  id INT PRIMARY KEY,
+  title TEXT,
+  price INT
+);
+
+INSERT INTO books VALUES
+  (1, 'Dune', 18),
+  (2, 'Neuromancer', 14),
+  (3, 'Foundation', 12),
+  (4, 'I Robot', 9),
+  (5, 'Hyperion', 16);
+
+SELECT COUNT(*) AS total, SUM(price) AS total_price FROM books;
+
+SELECT AVG(price) AS average FROM books;
+
+SELECT MIN(price) AS cheapest, MAX(price) AS priciest FROM books;`,
   },
 ];

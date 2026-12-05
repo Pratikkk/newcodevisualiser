@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compileAndTrace, CompileResult } from "@/lib/interpreter";
+import { sqlToCompileResult, SqlRunResult } from "@/lib/sql-engine";
 import { aiTraceToResult } from "@/lib/ai-trace";
 import { SAMPLES, LANGUAGES } from "@/lib/samples";
 import { detectLanguage, confidenceLabel } from "@/lib/detect-language";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { buildShareUrl, decodeShare } from "@/lib/share";
 import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
-import { analyzeComplexity } from "@/lib/complexity";
+import { analyzeComplexity, ComplexityReport } from "@/lib/complexity";
 import { classifyStepSound, sfx } from "@/lib/sounds";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
@@ -20,6 +21,7 @@ import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
 import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
 import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
 import { QuizPanel } from "@/components/visualizer/QuizPanel";
+import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -106,6 +108,7 @@ const LANG_HINTS: Record<string, string> = {
   java: "Simulated by AI: classes, main(), if/else, for/while, System.out.println",
   go: "Simulated by AI: package main, fmt.Println, for loops, := short vars",
   ruby: "Simulated by AI: def...end, puts, while, each blocks, string interpolation",
+  sql: "Runs in a mini in-browser database: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, DROP",
 };
 
 const KNOWN_LANGS = new Set(LANGUAGES.map((l) => l.id));
@@ -115,6 +118,7 @@ export default function Home() {
   const [language, setLanguage] = useState<string>("javascript");
   const [code, setCode] = useState<string>(SAMPLES[0].code);
   const [result, setResult] = useState<CompileResult | null>(() => compileAndTrace(SAMPLES[0].code));
+  const [sqlRun, setSqlRun] = useState<SqlRunResult | null>(null);
   const [vizCode, setVizCode] = useState<string>(SAMPLES[0].code);
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -122,6 +126,8 @@ export default function Home() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState("");
+  const isSql = language === "sql";
+  const runsLocally = language === "javascript" || isSql;
   const [predictMode, setPredictMode] = useState(false);
   const [pendingQ, setPendingQ] = useState<PredictQuestion | null>(null);
   const [predScore, setPredScore] = useState({ correct: 0, wrong: 0, streak: 0, best: 0 });
@@ -151,9 +157,14 @@ export default function Home() {
     setPredScore({ correct: 0, wrong: 0, streak: 0, best: 0 });
     setBreakpoints(new Set());
     setPausedByBreakpoint(false);
+    setSqlRun(null);
     try {
       if (lang === "javascript") {
         setResult(compileAndTrace(src));
+      } else if (lang === "sql") {
+        const { result: sqlResult, run } = sqlToCompileResult(src);
+        setSqlRun(run);
+        setResult(sqlResult);
       } else {
         const res = await fetch("/api/analyze", {
           method: "POST",
@@ -490,9 +501,19 @@ export default function Home() {
   }, [steps, allOutputs, result]);
 
   // --------------------------- complexity estimate --------------------------
-  const complexity = useMemo(
-    () => analyzeComplexity(vizCode, result?.program, result?.calls, steps),
-    [vizCode, result, steps],
+  const complexity = useMemo<ComplexityReport>(
+    () =>
+      isSql
+        ? {
+            estimate: null,
+            basis:
+              "SQL runs statement by statement — the step count measures executed statements, not loop iterations.",
+            maxLoopDepth: 0,
+            recursion: null,
+            measured: { steps: steps.length, calls: 0, maxCallDepth: 0, uniqueLines: 0 },
+          }
+        : analyzeComplexity(vizCode, result?.program, result?.calls, steps),
+    [isSql, vizCode, result, steps],
   );
 
   const copyShareLink = useCallback(() => {
@@ -619,7 +640,7 @@ export default function Home() {
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold text-zinc-900">Code Visualizer</h1>
             <p className="hidden truncate text-xs text-zinc-500 sm:block">
-              Watch JavaScript, Python, C++, Java, Go, and Ruby execute step by step on an interactive flowchart
+              Watch JavaScript, Python, C++, Java, Go, Ruby and SQL execute step by step — flowcharts for code, live tables for databases
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
@@ -668,6 +689,7 @@ export default function Home() {
                     <SelectItem value="java">Java</SelectItem>
                     <SelectItem value="go">Go</SelectItem>
                     <SelectItem value="ruby">Ruby</SelectItem>
+                    <SelectItem value="sql">SQL</SelectItem>
                   </SelectContent>
                 </Select>
                 <Select onValueChange={loadSample} key={language}>
@@ -728,7 +750,7 @@ export default function Home() {
                 onClick={runVisualize}
                 disabled={analyzing}
                 className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
-                aria-label={language === "javascript" ? "Visualize code" : "Analyze code with AI"}
+                aria-label={runsLocally ? "Visualize code" : "Analyze code with AI"}
               >
                 {analyzing ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -736,10 +758,10 @@ export default function Home() {
                   <Sparkles className="mr-2 h-4 w-4" />
                 )}
                 {analyzing
-                  ? language === "javascript"
+                  ? runsLocally
                     ? "Visualizing..."
                     : "AI is simulating..."
-                  : language === "javascript"
+                  : runsLocally
                     ? "Visualize"
                     : "Visualize with AI"}
               </Button>
@@ -752,9 +774,10 @@ export default function Home() {
             <CardHeader className="flex-row items-center justify-between px-4 pt-4 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
                 <Workflow className="h-4 w-4 text-emerald-600" />
-                Execution flow
+                {isSql ? "Database state" : "Execution flow"}
               </CardTitle>
               <div className="flex items-center gap-3">
+                {!isSql && (
                 <div className="hidden items-center gap-3 text-[11px] text-zinc-500 sm:flex">
                   <span className="flex items-center gap-1">
                     <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white" /> step
@@ -769,6 +792,7 @@ export default function Home() {
                     <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
                   </span>
                 </div>
+                )}
                 <div className="flex items-center gap-1 border-l border-zinc-200 pl-3">
                   <Button
                     variant="ghost"
@@ -874,16 +898,27 @@ export default function Home() {
               </div>
             </CardHeader>
             <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
-              {flow && steps.length > 0 ? (
+              {(flow || isSql) && steps.length > 0 ? (
                 <>
                   <div className="min-h-[420px] flex-1 overflow-hidden rounded-lg border border-zinc-200 bg-white xl:h-auto">
-                    <FlowChartCanvas
-                      flow={flow}
-                      activeNodeId={activeNodeId}
-                      visitedIds={visitedIds}
-                      selectedNodeId={selectedNodeId}
-                      onSelect={handleNodeClick}
-                    />
+                    {isSql && sqlRun ? (
+                      <SqlTablesView
+                        run={sqlRun}
+                        stepIdx={Math.min(stepIdx, steps.length - 1)}
+                        onJump={(i) => {
+                          stop();
+                          setStepIdx(i);
+                        }}
+                      />
+                    ) : flow ? (
+                      <FlowChartCanvas
+                        flow={flow}
+                        activeNodeId={activeNodeId}
+                        visitedIds={visitedIds}
+                        selectedNodeId={selectedNodeId}
+                        onSelect={handleNodeClick}
+                      />
+                    ) : null}
                   </div>
 
                   {/* current step strip */}
@@ -1129,7 +1164,9 @@ export default function Home() {
                 </>
               ) : (
                 <div className="flex min-h-[420px] flex-1 items-center justify-center rounded-lg border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-400">
-                  Press Visualize to generate the flowchart
+                  {isSql
+                    ? "Press Visualize to run your SQL against the sample database"
+                    : "Press Visualize to generate the flowchart"}
                 </div>
               )}
 
@@ -1316,7 +1353,7 @@ export default function Home() {
       <footer className="mt-auto border-t border-zinc-200 bg-white">
         <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400">
           <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
-          <span className="hidden sm:inline">JavaScript runs in your browser. Python &amp; C++ are simulated by AI before visualizing.</span>
+          <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python, C++ &amp; friends are simulated by AI before visualizing.</span>
         </div>
       </footer>
     </div>

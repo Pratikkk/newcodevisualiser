@@ -21,6 +21,16 @@ interface Rule {
 // "g" flag + lastIndex-free usage: we always construct fresh regexes via
 // matchAll, so rules are safe to reuse.
 const RULES: Record<Language, Rule[]> = {
+  sql: [
+    { re: /\bselect\b[\s\S]*?\bfrom\b/gi, weight: 15 },
+    { re: /\binsert\s+into\b/gi, weight: 15 },
+    { re: /\bcreate\s+table\b/gi, weight: 15 },
+    { re: /\bupdate\s+\w+\s+set\b/gi, weight: 15 },
+    { re: /\bdelete\s+from\b/gi, weight: 15 },
+    { re: /\bdrop\s+table\b/gi, weight: 15 },
+    { re: /\bwhere\b/gi, weight: 5 },
+    { re: /\border\s+by\b|\bgroup\s+by\b|\blimit\s+\d|\bcount\s*\(|\bvalues\s*\(/gi, weight: 5 },
+  ],
   java: [
     { re: /public\s+static\s+void\s+main/g, weight: 20 },
     { re: /System\.out\.print(ln)?/g, weight: 10 },
@@ -88,15 +98,16 @@ const RULES: Record<Language, Rule[]> = {
 
 // Negative signals: their presence suppresses a language's score.
 const EXCLUDES: Partial<Record<Language, Rule[]>> = {
-  java: [{ re: /#include|cout\s*<</g, weight: -50 }, { re: /\bpackage\s+main\b/g, weight: -50 }],
-  javascript: [{ re: /#include|cout\s*<<|System\.out\.print/g, weight: -50 }, { re: /^\s*def\s+\w+/gm, weight: -15 }],
+  java: [{ re: /#include|cout\s*<</g, weight: -50 }, { re: /\bpackage\s+main\b/g, weight: -50 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
+  javascript: [{ re: /#include|cout\s*<<|System\.out\.print/g, weight: -50 }, { re: /^\s*def\s+\w+/gm, weight: -15 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
   python: [
     { re: /#include|cout\s*<<|System\.out\.print|fmt\.\w+|\bpackage\s+main\b/g, weight: -50 },
     { re: /\{[\s\S]*\}\s*;?\s*$/gm, weight: -2 },
+    { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 },
   ],
-  cpp: [{ re: /\bputs\b/g, weight: -10 }],
-  go: [{ re: /#include|System\.out\.print/g, weight: -30 }],
-  ruby: [{ re: /#include|cout\s*<<|System\.out\.print|fmt\.\w+/g, weight: -50 }, { re: /;\s*$/gm, weight: -3 }],
+  cpp: [{ re: /\bputs\b/g, weight: -10 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
+  go: [{ re: /#include|System\.out\.print/g, weight: -30 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
+  ruby: [{ re: /#include|cout\s*<<|System\.out\.print|fmt\.\w+/g, weight: -50 }, { re: /;\s*$/gm, weight: -3 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
 };
 
 export function detectLanguage(code: string): DetectResult {
