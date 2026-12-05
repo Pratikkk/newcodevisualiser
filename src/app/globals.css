@@ -202,6 +202,59 @@
   }
 }
 
+/* current-step strip: subtle fade-slide when the description changes */
+@keyframes strip-in {
+  0% {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.strip-in {
+  animation: strip-in 0.25s ease-out;
+}
+
+/* gentle pulse for the empty-state illustration */
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.6;
+    transform: scale(0.96);
+  }
+}
+.soft-pulse {
+  animation: soft-pulse 2.6s ease-in-out infinite;
+}
+
+/* emerald selection color to match the app accent */
+::selection {
+  background: #a7f3d0;
+  color: #064e3b;
+}
+
+/* global reduced-motion: respect users who opt out of animations */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .strip-in,
+  .soft-pulse {
+    animation: none;
+  }
+}
+
 /* markdown rendering for the AI tutor panel (no typography plugin) */
 .ai-markdown h1,
 .ai-markdown h2,

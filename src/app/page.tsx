@@ -67,6 +67,7 @@ import {
   Gauge,
   Wand2,
   Table2,
+  Flag,
 } from "lucide-react";
 import {
   Dialog,
@@ -140,9 +141,7 @@ export default function Home() {
   const [schemaOpen, setSchemaOpen] = useState(false);
   const [loop, setLoop] = useState(false);
   const [narrate, setNarrate] = useState(false);
-  const [sfxOn, setSfxOn] = useState(() =>
-    typeof window !== "undefined" ? localStorage.getItem("cv-sfx") !== "0" : true,
-  );
+  const [sfxOn, setSfxOn] = useState(true);
   const [restored, setRestored] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
@@ -237,6 +236,22 @@ export default function Home() {
     }
   }, [code, language, restored]);
 
+  // restore saved playback preferences after mount (lazily, so the server
+  // render matches the first client render — no hydration mismatch)
+  const prefsRestoredRef = useRef(false);
+  useEffect(() => {
+    try {
+      const savedSpeed = Number(localStorage.getItem("cv-speed"));
+      if (SPEEDS.some((s) => s.value === String(savedSpeed))) setSpeedMs(savedSpeed);
+      setNarrate(localStorage.getItem("cv-narrate") === "1");
+      setLoop(localStorage.getItem("cv-loop") === "1");
+      setSfxOn(localStorage.getItem("cv-sfx") !== "0");
+    } catch {
+      /* storage unavailable (private mode) */
+    }
+    prefsRestoredRef.current = true;
+  }, []);
+
   // playback (paused while a prediction is pending or predict mode is on;
   // pauses automatically when the next step hits a breakpoint; restarts
   // from step 0 when loop playback is enabled)
@@ -280,12 +295,25 @@ export default function Home() {
   // keep the sound engine in sync with the toggle and remember the preference
   useEffect(() => {
     sfx.setEnabled(sfxOn);
+    if (!prefsRestoredRef.current) return;
     try {
       localStorage.setItem("cv-sfx", sfxOn ? "1" : "0");
     } catch {
       /* storage unavailable */
     }
   }, [sfxOn]);
+
+  // remember playback preferences across refreshes (speed, narration, loop)
+  useEffect(() => {
+    if (!prefsRestoredRef.current) return;
+    try {
+      localStorage.setItem("cv-speed", String(speedMs));
+      localStorage.setItem("cv-narrate", narrate ? "1" : "0");
+      localStorage.setItem("cv-loop", loop ? "1" : "0");
+    } catch {
+      /* storage unavailable (private mode) */
+    }
+  }, [speedMs, narrate, loop]);
 
   // play a sound effect for each executed step (breaks, value changes, prints, finish, ...)
   const prevSfxStepRef = useRef(-1);
@@ -943,7 +971,26 @@ export default function Home() {
               </div>
             </CardHeader>
             <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
-              {(flow || isSql) && steps.length > 0 ? (
+              {analyzing ? (
+                <div
+                  className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-zinc-200 bg-white"
+                  aria-live="polite"
+                  aria-busy="true"
+                >
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                    <Loader2 className="h-7 w-7 animate-spin" />
+                  </div>
+                  <p className="text-sm font-medium text-zinc-600">
+                    Analyzing your {langLabel(language)}…
+                  </p>
+                  <div className="w-full max-w-sm space-y-2.5" aria-hidden="true">
+                    <div className="h-3 w-3/4 animate-pulse rounded-full bg-zinc-200" />
+                    <div className="h-3 w-full animate-pulse rounded-full bg-zinc-100" />
+                    <div className="h-3 w-2/3 animate-pulse rounded-full bg-zinc-100" />
+                    <div className="h-3 w-1/2 animate-pulse rounded-full bg-zinc-200" />
+                  </div>
+                </div>
+              ) : (flow || isSql) && steps.length > 0 ? (
                 <>
                   <div className="min-h-[420px] flex-1 overflow-hidden rounded-lg border border-zinc-200 bg-white xl:h-auto">
                     {isSql && sqlRun ? (
@@ -982,7 +1029,7 @@ export default function Home() {
                     ) : (
                       <span className="flex items-center gap-2">
                         <MousePointerClick className="h-4 w-4 shrink-0 text-emerald-600" />
-                        <code className="truncate font-mono font-medium">{currentStep?.desc ?? "Ready"}</code>
+                        <code key={stepIdx} className="strip-in truncate font-mono font-medium">{currentStep?.desc ?? "Ready"}</code>
                         {pausedByBreakpoint && !playing && (
                           <span
                             className="flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
@@ -990,6 +1037,15 @@ export default function Home() {
                           >
                             <CircleDot className="h-3 w-3" />
                             breakpoint
+                          </span>
+                        )}
+                        {atEnd && !currentStep?.error && steps.length > 1 && !pausedByBreakpoint && (
+                          <span
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                            role="status"
+                          >
+                            <Flag className="h-3 w-3" />
+                            finished
                           </span>
                         )}
                         {currentStep && currentStep.line > 0 && (
@@ -1187,10 +1243,55 @@ export default function Home() {
                   </div>
                 </>
               ) : (
-                <div className="flex min-h-[420px] flex-1 items-center justify-center rounded-lg border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-400">
-                  {isSql
-                    ? "Press Visualize to run your SQL against the sample database"
-                    : "Press Visualize to generate the flowchart"}
+                <div className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 px-6 py-8 text-center">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 shadow-inner">
+                    {isSql ? (
+                      <Table2 className="h-8 w-8" />
+                    ) : (
+                      <Workflow className="h-8 w-8 soft-pulse" />
+                    )}
+                  </div>
+                  <div className="max-w-md">
+                    <h2 className="text-base font-semibold text-zinc-700">
+                      {isSql ? "Your database canvas awaits" : "Nothing on the canvas yet"}
+                    </h2>
+                    <p className="mt-1 text-sm leading-relaxed text-zinc-500">
+                      {isSql
+                        ? "Run a query to watch rows appear, change and disappear table by table — with every step explained."
+                        : "Visualize your code to get a step-by-step flowchart with live variables, memory, call stack and console output."}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={runVisualize}
+                      className="h-9 bg-emerald-600 text-white hover:bg-emerald-700"
+                      aria-label={runsLocally ? "Visualize code" : "Analyze code with AI"}
+                    >
+                      <Sparkles className="mr-2 h-4 w-4" />
+                      {runsLocally ? "Visualize now" : "Visualize with AI"}
+                    </Button>
+                    {langSamples[0] && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9"
+                        onClick={() => loadSample(langSamples[0].id)}
+                        aria-label="Load an example program"
+                      >
+                        Load an example
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    Tip: press{" "}
+                    <kbd className="rounded border border-zinc-300 bg-white px-1 py-0.5 font-mono">
+                      Ctrl/⌘ + Enter
+                    </kbd>{" "}
+                    to visualize, or{" "}
+                    <kbd className="rounded border border-zinc-300 bg-white px-1 py-0.5 font-mono">?</kbd>{" "}
+                    for shortcuts
+                  </p>
                 </div>
               )}
 
@@ -1210,15 +1311,15 @@ export default function Home() {
           <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs defaultValue="vars" className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="grid h-9 w-full grid-cols-8 gap-0.5">
-                  <TabsTrigger value="vars" className="px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
-                  <TabsTrigger value="console" className="px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
-                  <TabsTrigger value="memory" className="px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
-                  <TabsTrigger value="stack" className="px-0.5 text-[11px] sm:px-1" title="Call stack">Stack</TabsTrigger>
-                  <TabsTrigger value="tree" className="px-0.5 text-[11px] sm:px-1" title="Recursion tree">Tree</TabsTrigger>
-                  <TabsTrigger value="complexity" className="px-0.5 text-[11px] sm:px-1" title="Time complexity">Big-O</TabsTrigger>
-                  <TabsTrigger value="quiz" className="px-0.5 text-[11px] sm:px-1" title="Quiz mode">Quiz</TabsTrigger>
-                  <TabsTrigger value="ai" className="px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
+                <TabsList className="flex h-9 w-full items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-8 sm:overflow-visible">
+                  <TabsTrigger value="vars" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
+                  <TabsTrigger value="console" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
+                  <TabsTrigger value="memory" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
+                  <TabsTrigger value="stack" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Call stack">Stack</TabsTrigger>
+                  <TabsTrigger value="tree" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Recursion tree">Tree</TabsTrigger>
+                  <TabsTrigger value="complexity" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Time complexity">Big-O</TabsTrigger>
+                  <TabsTrigger value="quiz" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Quiz mode">Quiz</TabsTrigger>
+                  <TabsTrigger value="ai" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="vars" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
