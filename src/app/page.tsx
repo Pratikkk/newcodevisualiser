@@ -23,10 +23,10 @@ import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
 import { QuizPanel } from "@/components/visualizer/QuizPanel";
 import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
+import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Slider } from "@/components/ui/slider";
 import {
   Select,
   SelectContent,
@@ -1038,48 +1038,26 @@ export default function Home() {
                       </Button>
                     </div>
 
-                    <div className="flex min-w-[140px] flex-1 flex-col gap-1.5">
+                    <div className="flex min-w-[180px] flex-1 flex-col gap-1">
                       <div className="flex items-center gap-3">
-                        <Slider
-                          value={[Math.min(stepIdx, steps.length - 1)]}
-                          max={steps.length - 1}
-                          step={1}
-                          onValueChange={(v) => {
+                        <TimelineScrubber
+                          steps={steps}
+                          stepIdx={Math.min(stepIdx, steps.length - 1)}
+                          breakpoints={breakpoints}
+                          nodeKind={
+                            flow
+                              ? (id: string) => flow.nodes.get(id)?.kind
+                              : undefined
+                          }
+                          onJump={(i) => {
                             stop();
-                            setStepIdx(v[0] ?? 0);
+                            setStepIdx(i);
                           }}
-                          aria-label="Scrub through steps"
                         />
                         <span className="w-20 shrink-0 text-center font-mono text-xs text-zinc-500">
                           {Math.min(stepIdx, steps.length - 1)}/{steps.length - 1}
                         </span>
                       </div>
-                      {/* clickable output-event markers under the scrubber */}
-                      {steps.length > 1 && outputIdxs.length > 0 && (
-                        <div
-                          className="relative h-2.5"
-                          role="group"
-                          aria-label="Console output events on the timeline"
-                        >
-                          {outputIdxs.map((i) => (
-                            <button
-                              key={i}
-                              onClick={() => {
-                                stop();
-                                setStepIdx(i);
-                              }}
-                              className={`absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rounded-full ring-2 ring-zinc-100 transition-transform hover:scale-125 ${
-                                i <= Math.min(stepIdx, steps.length - 1)
-                                  ? "bg-emerald-500"
-                                  : "bg-zinc-300"
-                              }`}
-                              style={{ left: `${(i / (steps.length - 1)) * 100}%` }}
-                              title={steps[i].output}
-                              aria-label={`Jump to output: ${steps[i].output}`}
-                            />
-                          ))}
-                        </div>
-                      )}
                     </div>
 
                     <Select
