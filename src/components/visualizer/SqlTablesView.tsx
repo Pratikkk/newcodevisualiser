@@ -346,10 +346,13 @@ export function SqlTablesView({
   run,
   stepIdx,
   onJump,
+  playing = false,
 }: {
   run: SqlRunResult;
   stepIdx: number;
   onJump: (i: number) => void;
+  /** true while playback is running — hides the result-set terminal */
+  playing?: boolean;
 }) {
   const idx = Math.min(Math.max(stepIdx, 0), run.steps.length - 1);
   const step = run.steps[idx];
@@ -441,8 +444,18 @@ export function SqlTablesView({
       {/* query pipeline: how rows flow through each clause */}
       {step.pipeline && step.pipeline.length > 0 && <PipelineStrip stages={step.pipeline} />}
 
-      {/* result set for SELECTs */}
-      <ResultSet step={step} />
+      {/* result set for SELECTs — hidden while the visualization is running */}
+      {playing && step.resultRows ? (
+        <div
+          className="flex items-center gap-2 rounded-xl border border-zinc-200 border-dashed bg-zinc-50 px-3 py-2 text-xs text-zinc-400"
+          role="status"
+        >
+          <ScanSearch className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          Result set hidden during playback — pause or scrub to inspect it
+        </div>
+      ) : (
+        <ResultSet step={step} />
+      )}
 
       {/* tables */}
       <div className="min-h-0 flex-1 overflow-y-auto fc-scroll">

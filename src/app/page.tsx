@@ -918,6 +918,7 @@ export default function Home() {
                       <SqlTablesView
                         run={sqlRun}
                         stepIdx={Math.min(stepIdx, steps.length - 1)}
+                        playing={playing}
                         onJump={(i) => {
                           stop();
                           setStepIdx(i);
