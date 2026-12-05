@@ -144,6 +144,43 @@
   background-clip: padding-box;
 }
 
+/* SQL visualizer row animations */
+@keyframes sql-row-in {
+  0% {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sql-row-flash {
+  0%,
+  35% {
+    background-color: rgb(254 243 199); /* amber-100 */
+  }
+  100% {
+    background-color: rgb(255 251 235); /* amber-50 */
+  }
+}
+.sql-row-add {
+  animation: sql-row-in 0.45s ease-out;
+}
+.sql-row-upd {
+  animation: sql-row-flash 1.1s ease-out;
+}
+.sql-stage-in {
+  animation: sql-row-in 0.35s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sql-row-add,
+  .sql-row-upd,
+  .sql-stage-in {
+    animation: none;
+  }
+}
+
 /* markdown rendering for the AI tutor panel (no typography plugin) */
 .ai-markdown h1,
 .ai-markdown h2,

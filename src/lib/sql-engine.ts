@@ -25,7 +25,19 @@ export type SqlValue = string | number | null;
 export interface SqlTable {
   name: string;
   columns: string[];
+  /** declared SQL type per column, if any (e.g. INT, TEXT) */
+  types?: string[];
   rows: SqlValue[][];
+}
+
+/** One clause-level stage of how a statement processed the rows. */
+export interface SqlPipelineStage {
+  /** SQL clause this stage represents, e.g. FROM / WHERE / ORDER BY / LIMIT */
+  clause: string;
+  /** short human detail for the stage (condition text, sort key, ...) */
+  detail: string;
+  rowsIn: number;
+  rowsOut: number;
 }
 
 /** What changed between the previous snapshot and this step's snapshot. */
@@ -56,6 +68,8 @@ export interface SqlStep {
   affected?: number;
   resultColumns?: string[];
   resultRows?: SqlValue[][];
+  /** clause-by-clause breakdown of how many rows flowed through each stage */
+  pipeline?: SqlPipelineStage[];
   /** full database snapshot AFTER this statement */
   db: SqlTable[];
   change?: SqlChange;
@@ -488,7 +502,25 @@ function splitStatements(src: string): { text: string; line: number }[] {
 const AGG_FUNCS = new Set(["COUNT", "SUM", "AVG", "MIN", "MAX"]);
 
 function snapshot(db: SqlTable[]): SqlTable[] {
-  return db.map((t) => ({ name: t.name, columns: [...t.columns], rows: t.rows.map((r) => [...r]) }));
+  return db.map((t) => ({
+    name: t.name,
+    columns: [...t.columns],
+    types: t.types ? [...t.types] : undefined,
+    rows: t.rows.map((r) => [...r]),
+  }));
+}
+
+/** Extract the raw text of a clause (e.g. the WHERE condition) for display. */
+function clauseText(sql: string, keyword: string, stopKeywords: string[]): string {
+  const lower = sql.toLowerCase();
+  const start = lower.indexOf(keyword.toLowerCase());
+  if (start < 0) return "";
+  let end = sql.length;
+  for (const stop of stopKeywords) {
+    const si = lower.indexOf(stop.toLowerCase(), start + keyword.length);
+    if (si >= 0 && si < end) end = si;
+  }
+  return sql.slice(start + keyword.length, end).trim().replace(/;$/, "");
 }
 
 function findTable(db: SqlTable[], name: string, p: Parser): SqlTable {
@@ -504,17 +536,22 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
   const name = p.expectIdent();
   p.expectPunc("(");
   const columns: string[] = [];
+  const types: string[] = [];
   for (;;) {
     const col = p.expectIdent();
     // optional type keyword(s)
+    let type = "";
     while (p.peek() && p.peek()!.t === "word" && !p.isPunc(",") && !p.isPunc(")")) {
       const w = p.peek()!.v.toUpperCase();
-      if (KEYWORDS.has(w) && w !== "PRIMARY" && w !== "NOT" && w !== "KEY" && !AGG_FUNCS.has(w)) p.next();
-      else break;
+      if (KEYWORDS.has(w) && w !== "PRIMARY" && w !== "NOT" && w !== "KEY" && !AGG_FUNCS.has(w)) {
+        p.next();
+        type = type ? `${type} ${w}` : w;
+      } else break;
     }
     while (p.eatKw("PRIMARY")) p.expectKw("KEY"); // ignore constraints, accept syntax
     while (p.eatKw("NOT")) p.expectKw("NULL");
     columns.push(col);
+    types.push(type || "TEXT");
     if (!p.eatPunc(",")) break;
   }
   p.expectPunc(")");
@@ -523,13 +560,14 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
   if (!ifNotExists && db.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
     throw new SqlError(`Table "${name}" already exists`);
   }
-  db.push({ name, columns, rows: [] });
+  db.push({ name, columns, types, rows: [] });
   return {
     line,
     sql: text,
     kind: "create",
     target: name,
     desc: `Created table ${name} with columns (${columns.join(", ")})`,
+    pipeline: [{ clause: "CREATE", detail: `${columns.length} columns`, rowsIn: 0, rowsOut: 0 }],
     db: snapshot(db),
     change: { table: name, newTable: true },
   };
@@ -587,6 +625,14 @@ function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): Sql
     if (!p.eatPunc(",")) break;
   }
   p.expectEnd();
+  const pipeline: SqlPipelineStage[] = [
+    {
+      clause: "INSERT",
+      detail: `${inserted.length} row${inserted.length === 1 ? "" : "s"} appended`,
+      rowsIn: table.rows.length - inserted.length,
+      rowsOut: table.rows.length,
+    },
+  ];
   return {
     line,
     sql: text,
@@ -594,6 +640,7 @@ function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): Sql
     target: name,
     affected: inserted.length,
     desc: `Inserted ${inserted.length} row${inserted.length === 1 ? "" : "s"} into ${name}`,
+    pipeline,
     db: snapshot(db),
     change: { table: name, added: inserted },
   };
@@ -726,6 +773,50 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     if (limit !== null) resultRows = resultRows.slice(0, limit);
   }
 
+  // clause-by-clause pipeline for the UI (how rows flow through the query)
+  const pipeline: SqlPipelineStage[] = [
+    { clause: "FROM", detail: name, rowsIn: table.rows.length, rowsOut: table.rows.length },
+  ];
+  if (pred) {
+    pipeline.push({
+      clause: "WHERE",
+      detail: clauseText(text, "WHERE", ["ORDER BY", "LIMIT"]) || "condition",
+      rowsIn: table.rows.length,
+      rowsOut: matched.length,
+    });
+  }
+  if (hasAgg) {
+    pipeline.push({
+      clause: "AGGREGATE",
+      detail: items.map((it) => it.alias ?? it.agg!).join(", "),
+      rowsIn: matched.length,
+      rowsOut: resultRows.length,
+    });
+  } else {
+    if (orderCol) {
+      pipeline.push({
+        clause: "ORDER BY",
+        detail: `${orderCol} ${orderDesc ? "DESC" : "ASC"}`,
+        rowsIn: matched.length,
+        rowsOut: matched.length,
+      });
+    }
+    if (limit !== null) {
+      pipeline.push({
+        clause: "LIMIT",
+        detail: String(limit),
+        rowsIn: matched.length,
+        rowsOut: resultRows.length,
+      });
+    }
+    pipeline.push({
+      clause: "SELECT",
+      detail: star ? "*" : items.map((it) => it.alias ?? it.col!).join(", "),
+      rowsIn: resultRows.length,
+      rowsOut: resultRows.length,
+    });
+  }
+
   const whereNote = pred ? " matching the WHERE condition" : "";
   return {
     line,
@@ -736,6 +827,7 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     desc: `SELECT returned ${resultRows.length} row${resultRows.length === 1 ? "" : "s"} from ${name}${whereNote}`,
     resultColumns,
     resultRows,
+    pipeline,
     db: snapshot(db),
   };
 }
@@ -779,6 +871,25 @@ function parseUpdate(p: Parser, db: SqlTable[], line: number, text: string): Sql
     }
     updated.push(idx);
   });
+  const fmtVal = (v: SqlValue) => (typeof v === "string" ? `'${v}'` : v === null ? "NULL" : String(v));
+  const pipeline: SqlPipelineStage[] = [
+    { clause: "SCAN", detail: name, rowsIn: table.rows.length, rowsOut: table.rows.length },
+  ];
+  if (pred) {
+    pipeline.push({
+      clause: "WHERE",
+      detail: clauseText(text, "WHERE", []) || "condition",
+      rowsIn: table.rows.length,
+      rowsOut: updated.length,
+    });
+  }
+  pipeline.push({
+    clause: "SET",
+    detail: sets.map((s) => `${s.col} = ${fmtVal(s.val)}`).join(", "),
+    rowsIn: updated.length,
+    rowsOut: updated.length,
+  });
+
   return {
     line,
     sql: text,
@@ -786,6 +897,7 @@ function parseUpdate(p: Parser, db: SqlTable[], line: number, text: string): Sql
     target: name,
     affected: updated.length,
     desc: `Updated ${updated.length} row${updated.length === 1 ? "" : "s"} in ${name}`,
+    pipeline,
     db: snapshot(db),
     change: { table: name, updated },
   };
@@ -806,6 +918,25 @@ function parseDelete(p: Parser, db: SqlTable[], line: number, text: string): Sql
     else kept.push(row);
   });
   table.rows = kept;
+  const scanned = removed.length + kept.length;
+  const pipeline: SqlPipelineStage[] = [
+    { clause: "SCAN", detail: name, rowsIn: scanned, rowsOut: scanned },
+  ];
+  if (pred) {
+    pipeline.push({
+      clause: "WHERE",
+      detail: clauseText(text, "WHERE", []) || "condition",
+      rowsIn: scanned,
+      rowsOut: removed.length,
+    });
+  }
+  pipeline.push({
+    clause: "DELETE",
+    detail: `${removed.length} row${removed.length === 1 ? "" : "s"} removed`,
+    rowsIn: removed.length,
+    rowsOut: kept.length,
+  });
+
   return {
     line,
     sql: text,
@@ -813,6 +944,7 @@ function parseDelete(p: Parser, db: SqlTable[], line: number, text: string): Sql
     target: name,
     affected: removed.length,
     desc: `Deleted ${removed.length} row${removed.length === 1 ? "" : "s"} from ${name}`,
+    pipeline,
     db: snapshot(db),
     change: { table: name, removed },
   };
@@ -836,6 +968,7 @@ function parseDrop(p: Parser, db: SqlTable[], line: number, text: string): SqlSt
     }
     throw new SqlError(`Table "${name}" does not exist`);
   }
+  const rowCount = db[idx].rows.length;
   db.splice(idx, 1);
   return {
     line,
@@ -843,6 +976,12 @@ function parseDrop(p: Parser, db: SqlTable[], line: number, text: string): SqlSt
     kind: "drop",
     target: name,
     desc: `Dropped table ${name}`,
+    pipeline: [{
+      clause: "DROP",
+      detail: `${rowCount} row${rowCount === 1 ? "" : "s"} discarded`,
+      rowsIn: rowCount,
+      rowsOut: 0,
+    }],
     db: snapshot(db),
     change: { table: name, droppedTable: true },
   };

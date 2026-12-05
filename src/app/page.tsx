@@ -774,7 +774,7 @@ export default function Home() {
             <CardHeader className="flex-row items-center justify-between px-4 pt-4 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
                 <Workflow className="h-4 w-4 text-emerald-600" />
-                {isSql ? "Database state" : "Execution flow"}
+                {isSql ? "Database visualizer" : "Execution flow"}
               </CardTitle>
               <div className="flex items-center gap-3">
                 {!isSql && (
@@ -790,6 +790,19 @@ export default function Home() {
                   </span>
                   <span className="flex items-center gap-1">
                     <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
+                  </span>
+                </div>
+                )}
+                {isSql && (
+                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 sm:flex">
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-3 rounded-sm bg-emerald-200" /> added
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-3 rounded-sm bg-amber-200" /> updated
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-3 rounded-sm bg-rose-200" /> deleted
                   </span>
                 </div>
                 )}
