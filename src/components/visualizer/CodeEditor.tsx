@@ -12,6 +12,7 @@ interface Props {
   ariaLabel?: string;
   breakpoints?: Set<number>;
   onToggleBreakpoint?: (line: number) => void;
+  placeholder?: string;
 }
 
 const LINE_H = 22;
@@ -25,6 +26,7 @@ export function CodeEditor({
   onVisualize,
   breakpoints,
   onToggleBreakpoint,
+  placeholder,
 }: Props) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
@@ -140,7 +142,7 @@ export function CodeEditor({
           spellCheck={false}
           aria-label="Code editor"
           className="relative w-full h-full min-h-[240px] resize-none bg-transparent outline-none p-3 leading-[22px] text-zinc-800 placeholder:text-zinc-300"
-          placeholder="Paste JavaScript code here..."
+          placeholder={placeholder ?? "Paste your code here..."}
         />
       </div>
     </div>

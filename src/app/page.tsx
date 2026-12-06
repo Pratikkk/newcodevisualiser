@@ -12,6 +12,7 @@ import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
 import { analyzeComplexity, ComplexityReport } from "@/lib/complexity";
 import { computeVisualState } from "@/lib/visual-state";
 import { classifyStepSound, sfx } from "@/lib/sounds";
+import { copyText, downloadText } from "@/lib/csv";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
@@ -82,6 +83,14 @@ import {
   Table2,
   Flag,
   Clock,
+  ClipboardCopy,
+  Download,
+  Eraser,
+  Maximize2,
+  Minimize2,
+  ChevronLeft,
+  ChevronRight,
+  WrapText,
 } from "lucide-react";
 import {
   Dialog,
@@ -115,6 +124,7 @@ const SHORTCUTS = [
   { keys: "L", label: "Toggle loop playback" },
   { keys: "N", label: "Toggle voice narration" },
   { keys: "S", label: "Toggle sound effects" },
+  { keys: "F", label: "Toggle focus mode" },
   { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
   { keys: "?", label: "Show this help" },
 ];
@@ -127,6 +137,16 @@ const LANG_HINTS: Record<string, string> = {
   go: "Simulated by AI: package main, fmt.Println, for loops, := short vars",
   ruby: "Simulated by AI: def...end, puts, while, each blocks, string interpolation",
   sql: "Runs in a mini in-browser database: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, DROP",
+};
+
+const CODE_EXT: Record<string, string> = {
+  javascript: "js",
+  python: "py",
+  cpp: "cpp",
+  java: "java",
+  go: "go",
+  ruby: "rb",
+  sql: "sql",
 };
 
 const KNOWN_LANGS = new Set(LANGUAGES.map((l) => l.id));
@@ -158,6 +178,8 @@ export default function Home() {
   const [loop, setLoop] = useState(false);
   const [narrate, setNarrate] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
+  const [focusMode, setFocusMode] = useState(false);
+  const [wrapOutput, setWrapOutput] = useState(true);
   const [restored, setRestored] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
@@ -203,6 +225,12 @@ export default function Home() {
       if (Array.isArray(saved)) setSqlHistory(saved.filter((s) => typeof s === "string").slice(0, 10));
     } catch {
       /* corrupted history — start fresh */
+    }
+    try {
+      const tab = localStorage.getItem("cv-side-tab");
+      if (typeof tab === "string" && tab) setSideTab(tab);
+    } catch {
+      /* storage unavailable */
     }
   }, []);
 
@@ -308,6 +336,16 @@ export default function Home() {
       // storage may be unavailable (private mode)
     }
   }, [code, language, restored]);
+
+  // remember which inspector tab was last open
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      localStorage.setItem("cv-side-tab", sideTab);
+    } catch {
+      /* storage unavailable (private mode) */
+    }
+  }, [sideTab, restored]);
 
   // restore saved playback preferences after mount (lazily, so the server
   // render matches the first client render — no hydration mismatch)
@@ -459,6 +497,11 @@ export default function Home() {
     [stepIdx, steps.length, outputIdxs, stop],
   );
 
+  // toolbar availability for the console output navigation buttons
+  const clampedStepIdx = Math.min(stepIdx, steps.length - 1);
+  const hasNextOutput = outputIdxs.some((i) => i > clampedStepIdx);
+  const hasPrevOutput = outputIdxs.some((i) => i < clampedStepIdx);
+
   // step-forward request: goes through the prediction gate when predict mode is on
   const requestNext = useCallback(() => {
     if (steps.length === 0) return;
@@ -543,6 +586,9 @@ export default function Home() {
       } else if (e.key.toLowerCase() === "s") {
         e.preventDefault();
         setSfxOn((v) => !v);
+      } else if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFocusMode((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -673,6 +719,48 @@ export default function Home() {
         : analyzeComplexity(vizCode, result?.program, result?.calls, steps),
     [isSql, vizCode, result, steps],
   );
+
+  // --------------------------- editor toolbar actions ---------------------------
+  const copyCode = async () => {
+    const ok = await copyText(code);
+    toast(
+      ok
+        ? { title: "Code copied", description: "Your program is on the clipboard." }
+        : { title: "Copy failed", description: "Your browser blocked clipboard access." },
+    );
+  };
+
+  const downloadCode = () => {
+    const filename = `program.${CODE_EXT[language] ?? "txt"}`;
+    downloadText(code, filename, "text/plain");
+    toast({ title: "Code downloaded", description: filename });
+  };
+
+  const clearEditor = () => {
+    setCode("");
+    toast({
+      title: "Editor cleared",
+      description: "Type a new program, then hit Visualize.",
+    });
+  };
+
+  // --------------------------- console output actions ---------------------------
+  const copyOutput = async () => {
+    const ok = await copyText(outputsSoFar.join("\n"));
+    toast(
+      ok
+        ? {
+            title: `Copied ${outputsSoFar.length} line${outputsSoFar.length === 1 ? "" : "s"}`,
+            description: "The console output is on your clipboard.",
+          }
+        : { title: "Copy failed", description: "Your browser blocked clipboard access." },
+    );
+  };
+
+  const downloadOutput = () => {
+    downloadText(outputsSoFar.join("\n"), "console-output.txt", "text/plain");
+    toast({ title: "Output downloaded", description: "console-output.txt" });
+  };
 
   const copyShareLink = useCallback(() => {
     const url = buildShareUrl(language, code);
@@ -829,14 +917,61 @@ export default function Home() {
       </header>
 
       <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4">
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[360px_minmax(0,1fr)_420px]">
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            focusMode ? "" : "xl:grid-cols-[360px_minmax(0,1fr)_420px]"
+          }`}
+        >
           {/* ------------------------------ left: code ------------------------------ */}
-          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
+          <Card
+            className={
+              focusMode
+                ? "hidden"
+                : "flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]"
+            }
+          >
             <CardHeader className="px-4 pt-4 pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
-                <Code2 className="h-4 w-4 text-emerald-600" />
-                Your code
-              </CardTitle>
+              <div className="flex items-center gap-2">
+                <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
+                  <Code2 className="h-4 w-4 text-emerald-600" />
+                  Your code
+                </CardTitle>
+                <div className="ml-auto flex items-center gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    onClick={copyCode}
+                    disabled={!code.trim()}
+                    aria-label="Copy code to clipboard"
+                    title="Copy code to clipboard"
+                  >
+                    <ClipboardCopy className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    onClick={downloadCode}
+                    disabled={!code.trim()}
+                    aria-label="Download code as a file"
+                    title="Download code as a file"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    onClick={clearEditor}
+                    disabled={!code.trim()}
+                    aria-label="Clear the editor"
+                    title="Clear the editor"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Select value={language} onValueChange={changeLanguage}>
                   <SelectTrigger className="h-9 w-full" aria-label="Programming language">
@@ -882,6 +1017,11 @@ export default function Home() {
                 <CodeEditor
                   code={code}
                   onChange={setCode}
+                  placeholder={
+                    language === "sql"
+                      ? "CREATE TABLE users (…);\nINSERT INTO users VALUES (…);\nSELECT … FROM users;"
+                      : undefined
+                  }
                   activeLine={activeLine}
                   errorLine={parseErrorLine}
                   breakpoints={breakpoints}
@@ -930,15 +1070,17 @@ export default function Home() {
           </Card>
 
           {/* --------------------------- center: flowchart --------------------------- */}
-          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
-            <CardHeader className="flex-row items-center justify-between px-4 pt-4 pb-2">
+          <Card
+            className={`${focusMode ? "mx-auto w-full max-w-[1200px]" : ""} flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]`}
+          >
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2">
               <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
                 <Workflow className="h-4 w-4 text-emerald-600" />
                 {isSql ? "Database visualizer" : "Execution flow"}
               </CardTitle>
               <div className="flex items-center gap-3">
                 {!isSql && (
-                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 sm:flex">
+                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 2xl:flex">
                   <span className="flex items-center gap-1">
                     <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white" /> step
                   </span>
@@ -960,7 +1102,7 @@ export default function Home() {
                 </div>
                 )}
                 {isSql && (
-                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 sm:flex">
+                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 2xl:flex">
                   <span className="flex items-center gap-1">
                     <span className="inline-block h-3 w-3 rounded-sm bg-emerald-200" /> added
                   </span>
@@ -972,7 +1114,18 @@ export default function Home() {
                   </span>
                 </div>
                 )}
-                <div className="flex items-center gap-1 border-l border-zinc-200 pl-3">
+                <div className="flex shrink-0 flex-wrap items-center gap-1 border-l border-zinc-200 pl-3">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={`h-8 w-8 ${focusMode ? "text-emerald-600" : "text-zinc-500"} hover:text-emerald-700`}
+                    onClick={() => setFocusMode((v) => !v)}
+                    aria-pressed={focusMode}
+                    aria-label="Toggle focus mode"
+                    title="Focus mode (F) — hide the code editor and inspector to give the visualization the full width"
+                  >
+                    {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  </Button>
                   <button
                     onClick={() => setSideTab("progress")}
                     className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-emerald-700"
@@ -1128,7 +1281,18 @@ export default function Home() {
                               <p className="mb-1.5 text-xs font-medium text-zinc-500">Hottest lines</p>
                               <ul className="space-y-1.5">
                                 {insights.hot.map(([line, hits]) => (
-                                  <li key={line} className="flex items-center gap-2 text-xs">
+                                  <li
+                                    key={line}
+                                    className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-emerald-50"
+                                    onClick={() => {
+                                      const idx = steps.findIndex((st) => st.line === line);
+                                      if (idx >= 0) {
+                                        stop();
+                                        setStepIdx(idx);
+                                      }
+                                    }}
+                                    title={`Jump to first step on line ${line}`}
+                                  >
                                     <span className="w-10 shrink-0 font-mono text-zinc-500">L{line}</span>
                                     <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
                                       <div
@@ -1487,7 +1651,13 @@ export default function Home() {
           </Card>
 
           {/* ---------------------------- right: inspector ---------------------------- */}
-          <Card className="flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]">
+          <Card
+            className={
+              focusMode
+                ? "hidden"
+                : "flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]"
+            }
+          >
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs value={sideTab} onValueChange={setSideTab} className="flex min-h-0 flex-1 flex-col gap-3">
                 <TabsList className="flex h-9 w-full items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-9 sm:overflow-visible">
@@ -1553,10 +1723,79 @@ export default function Home() {
                   </div>
                 </TabsContent>
 
-                <TabsContent value="console" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                <TabsContent
+                  value="console"
+                  className="mt-0 flex min-h-0 flex-1 flex-col gap-2 data-[state=inactive]:hidden"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-medium text-zinc-500">Console</span>
+                    <span
+                      className="rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500"
+                      aria-label="Output lines so far"
+                    >
+                      {outputsSoFar.length} line{outputsSoFar.length === 1 ? "" : "s"}
+                    </span>
+                    <div className="ml-auto flex items-center gap-0.5">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        onClick={() => jumpOutput(-1)}
+                        disabled={!hasPrevOutput}
+                        aria-label="Jump to previous output line"
+                        title="Previous output ([)"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        onClick={() => jumpOutput(1)}
+                        disabled={!hasNextOutput}
+                        aria-label="Jump to next output line"
+                        title="Next output (])"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        onClick={copyOutput}
+                        disabled={outputsSoFar.length === 0}
+                        aria-label="Copy console output"
+                        title="Copy all output"
+                      >
+                        <ClipboardCopy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        onClick={downloadOutput}
+                        disabled={outputsSoFar.length === 0}
+                        aria-label="Download console output"
+                        title="Download output as .txt"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={`h-7 w-7 ${wrapOutput ? "text-emerald-600" : "text-zinc-400"} hover:text-emerald-700`}
+                        onClick={() => setWrapOutput((w) => !w)}
+                        aria-pressed={wrapOutput}
+                        aria-label="Toggle line wrapping"
+                        title={wrapOutput ? "Long lines wrap — click to scroll instead" : "Long lines scroll — click to wrap"}
+                      >
+                        <WrapText className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
                   <div
                     ref={outputRef}
-                    className="min-h-[200px] w-full flex-1 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-[13px] xl:h-full fc-scroll"
+                    className="min-h-[180px] w-full flex-1 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-[13px] xl:h-full fc-scroll"
                   >
                     {isSql && sqlRun ? (
                       <SqlOutputPanel
@@ -1565,9 +1804,16 @@ export default function Home() {
                       />
                     ) : outputsSoFar.length > 0 ? (
                       outputsSoFar.map((line, i) => (
-                        <div key={i} className="flex gap-2 leading-6">
+                        <div
+                          key={i}
+                          className={`flex gap-2 leading-6 ${wrapOutput ? "" : "whitespace-nowrap"}`}
+                        >
                           <span className="select-none text-zinc-600">{i + 1}.</span>
-                          <span className="whitespace-pre-wrap text-emerald-400">{line}</span>
+                          <span
+                            className={`${wrapOutput ? "whitespace-pre-wrap" : "whitespace-pre"} text-emerald-400`}
+                          >
+                            {line}
+                          </span>
                         </div>
                       ))
                     ) : (
