@@ -26,6 +26,7 @@ import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
 import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
+import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
 import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
 import {
   applyEvents,
@@ -80,6 +81,7 @@ import {
   Wand2,
   Table2,
   Flag,
+  Clock,
 } from "lucide-react";
 import {
   Dialog,
@@ -151,6 +153,8 @@ export default function Home() {
   const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [schemaOpen, setSchemaOpen] = useState(false);
+  // query history: last SQL scripts that were actually run (persisted)
+  const [sqlHistory, setSqlHistory] = useState<string[]>([]);
   const [loop, setLoop] = useState(false);
   const [narrate, setNarrate] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
@@ -194,6 +198,12 @@ export default function Home() {
   // hydration mismatch)
   useEffect(() => {
     setLearning(loadLearning());
+    try {
+      const saved = JSON.parse(localStorage.getItem("codelens-sql-history") ?? "[]");
+      if (Array.isArray(saved)) setSqlHistory(saved.filter((s) => typeof s === "string").slice(0, 10));
+    } catch {
+      /* corrupted history — start fresh */
+    }
   }, []);
 
   const steps = useMemo(() => result?.steps ?? [], [result]);
@@ -218,6 +228,18 @@ export default function Home() {
         const { result: sqlResult, run } = sqlToCompileResult(src);
         setSqlRun(run);
         setResult(sqlResult);
+        // remember this script in query history (most recent first, no dupes)
+        if (src.trim()) {
+          setSqlHistory((h) => {
+            const next = [src, ...h.filter((x) => x !== src)].slice(0, 10);
+            try {
+              localStorage.setItem("codelens-sql-history", JSON.stringify(next));
+            } catch {
+              /* storage full or blocked — history just won't persist */
+            }
+            return next;
+          });
+        }
       } else {
         const res = await fetch("/api/analyze", {
           method: "POST",
@@ -996,6 +1018,55 @@ export default function Home() {
                       <Table2 className="h-4 w-4" />
                     </Button>
                   )}
+                  {isSql && sqlHistory.length > 0 && (
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                          aria-label="Query history"
+                          title="Query history — reload a previously run SQL script"
+                        >
+                          <Clock className="h-4 w-4" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="end" className="w-80 p-2">
+                        <div className="flex items-center gap-2 px-1 pb-1.5 text-xs font-semibold text-zinc-700">
+                          <Clock className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+                          Query history
+                          <span className="ml-auto text-[10px] font-normal text-zinc-400">
+                            last {sqlHistory.length} run{sqlHistory.length === 1 ? "" : "s"}
+                          </span>
+                        </div>
+                        <ul className="max-h-64 space-y-1 overflow-y-auto fc-scroll" aria-label="Previously run SQL scripts">
+                          {sqlHistory.map((s, i) => {
+                            const firstLine = s.split("\n").find((l) => l.trim())?.trim() ?? "(empty)";
+                            const lineCount = s.split("\n").filter((l) => l.trim()).length;
+                            return (
+                              <li key={i}>
+                                <button
+                                  onClick={() => {
+                                    setCode(s);
+                                    toast({ title: `Loaded from history`, description: "Script is in the editor — hit Visualize to run it." });
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-emerald-50"
+                                  aria-label={`Load history entry ${i + 1} into the editor`}
+                                  title={s}
+                                >
+                                  <span className="w-4 shrink-0 font-mono text-[10px] text-zinc-400">{i + 1}</span>
+                                  <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-700">{firstLine}</code>
+                                  <span className="shrink-0 text-[10px] text-zinc-400">
+                                    {lineCount} line{lineCount === 1 ? "" : "s"}
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </PopoverContent>
+                    </Popover>
+                  )}
                   <Popover>
                     <PopoverTrigger asChild>
                       <Button
@@ -1487,7 +1558,12 @@ export default function Home() {
                     ref={outputRef}
                     className="min-h-[200px] w-full flex-1 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-[13px] xl:h-full fc-scroll"
                   >
-                    {outputsSoFar.length > 0 ? (
+                    {isSql && sqlRun ? (
+                      <SqlOutputPanel
+                        run={sqlRun}
+                        stepIdx={Math.min(stepIdx, sqlRun.steps.length - 1)}
+                      />
+                    ) : outputsSoFar.length > 0 ? (
                       outputsSoFar.map((line, i) => (
                         <div key={i} className="flex gap-2 leading-6">
                           <span className="select-none text-zinc-600">{i + 1}.</span>

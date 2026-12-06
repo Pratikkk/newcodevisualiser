@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { SqlPipelineStage, SqlRunResult, SqlStep, SqlTable } from "@/lib/sql-engine";
+import { copyText, toCsv } from "@/lib/csv";
+import { useToast } from "@/hooks/use-toast";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Database,
@@ -20,6 +22,8 @@ import {
   ArrowRight,
   GitMerge,
   Info,
+  Search,
+  ClipboardCopy,
 } from "lucide-react";
 
 const KIND_META: Record<
@@ -381,14 +385,37 @@ function TableCard({
   prevTable?: SqlTable;
   step: SqlStep;
 }) {
+  const { toast } = useToast();
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const matches = (row: (string | number | null)[]) =>
+    !q || row.some((c) => c !== null && String(c).toLowerCase().includes(q));
   const change = step.change?.table.toLowerCase() === table.name.toLowerCase() ? step.change : undefined;
   const added = new Set(change?.added ?? []);
   const updated = new Set(change?.updated ?? []);
   const removedRows = (change?.removed ?? [])
     .map((i) => prevTable?.rows[i])
-    .filter((r): r is (string | number | null)[] => Array.isArray(r));
+    .filter((r): r is (string | number | null)[] => Array.isArray(r))
+    .filter(matches);
   const hasDiff = added.size + updated.size + removedRows.length > 0;
   const types = table.types;
+  const visibleRows = table.rows
+    .map((row, ri) => ({ row, ri }))
+    .filter(({ row }) => matches(row));
+
+  const copyCsv = async () => {
+    const ok = await copyText(
+      toCsv(table.columns, visibleRows.map(({ row }) => row)),
+    );
+    toast(
+      ok
+        ? {
+            title: `Copied ${visibleRows.length} row${visibleRows.length === 1 ? "" : "s"} of ${table.name}`,
+            description: "Table data is on your clipboard as CSV.",
+          }
+        : { title: "Copy failed", description: "Your browser blocked clipboard access." },
+    );
+  };
 
   return (
     <div
@@ -456,8 +483,35 @@ function TableCard({
             )}
           </PopoverContent>
         </Popover>
-        <span className="ml-auto shrink-0 rounded-full bg-zinc-200/80 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">
-          {table.rows.length} {table.rows.length === 1 ? "row" : "rows"}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-400"
+              aria-hidden
+            />
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="filter..."
+              className="h-6 w-24 rounded-md border border-zinc-200 bg-white pl-6 pr-1.5 font-mono text-[10px] text-zinc-700 placeholder:text-zinc-300 focus:border-emerald-400 focus:outline-none sm:w-28"
+              aria-label={`Filter rows of ${table.name}`}
+              title={`Filter rows of ${table.name}`}
+            />
+          </div>
+          <button
+            onClick={copyCsv}
+            disabled={table.rows.length === 0}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-emerald-700 disabled:opacity-40"
+            aria-label={`Copy ${table.name} as CSV`}
+            title={`Copy ${table.name} as CSV`}
+          >
+            <ClipboardCopy className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </div>
+        <span className="shrink-0 rounded-full bg-zinc-200/80 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">
+          {q
+            ? `${visibleRows.length}/${table.rows.length} rows`
+            : `${table.rows.length} ${table.rows.length === 1 ? "row" : "rows"}`}
         </span>
         <DiffBadge kind="add" count={added.size} />
         <DiffBadge kind="upd" count={updated.size} />
@@ -495,7 +549,7 @@ function TableCard({
               </tr>
             </thead>
             <tbody>
-              {table.rows.map((row, ri) => {
+              {visibleRows.map(({ row, ri }) => {
                 const isAdded = added.has(ri);
                 const isUpdated = updated.has(ri);
                 return (
@@ -544,11 +598,15 @@ function TableCard({
               ))}
             </tbody>
           </table>
-          {table.rows.length === 0 && removedRows.length === 0 && (
+          {table.rows.length === 0 && removedRows.length === 0 ? (
             <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-zinc-400">
               <PlusCircle className="h-3.5 w-3.5" /> no rows yet
             </p>
-          )}
+          ) : q && visibleRows.length === 0 && removedRows.length === 0 ? (
+            <p className="px-3 py-3 text-xs text-zinc-400">
+              no rows match “{filter.trim()}”
+            </p>
+          ) : null}
         </div>
       ) : (
         <p className="px-3 py-3 text-xs text-zinc-400">empty table</p>
