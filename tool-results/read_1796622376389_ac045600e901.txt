@@ -1,0 +1,1202 @@
+     1→     1→"use client";
+     2→     2→
+     3→     3→import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+     4→     4→import { compileAndTrace, CompileResult } from "@/lib/interpreter";
+     5→     5→import { sqlToCompileResult, SqlRunResult } from "@/lib/sql-engine";
+     6→     6→import { aiTraceToResult } from "@/lib/ai-trace";
+     7→     7→import { SAMPLES, LANGUAGES } from "@/lib/samples";
+     8→     8→import { detectLanguage, confidenceLabel } from "@/lib/detect-language";
+     9→     9→import { makePrediction, PredictQuestion } from "@/lib/predict";
+    10→    10→import { buildShareUrl, decodeShare } from "@/lib/share";
+    11→    11→import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
+    12→    12→import { analyzeComplexity, ComplexityReport } from "@/lib/complexity";
+    13→    13→import { computeVisualState } from "@/lib/visual-state";
+    14→    14→import { classifyStepSound, sfx } from "@/lib/sounds";
+    15→    15→import { copyText, downloadText } from "@/lib/csv";
+    16→    16→import { VarHistory } from "@/components/visualizer/VarHistory";
+    17→    17→import { useToast } from "@/hooks/use-toast";
+    18→    18→import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
+    19→    19→import { CodeEditor } from "@/components/visualizer/CodeEditor";
+    20→    20→import { AiTutorPanel } from "@/components/visualizer/AiTutorPanel";
+    21→    21→import { CallStackPanel } from "@/components/visualizer/CallStackPanel";
+    22→    22→import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
+    23→    23→import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
+    24→    24→import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
+    25→    25→import { QuizPanel } from "@/components/visualizer/QuizPanel";
+    26→    26→import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
+    27→    27→import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
+    28→    28→import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
+    29→    29→import { ChartsPanel } from "@/components/visualizer/ChartsPanel";
+    30→    30→import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
+    31→    31→import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
+    32→    32→import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
+    33→    33→import {
+    34→    34→  applyEvents,
+    35→    35→  getDailyChallenge,
+    36→    36→  levelForXp,
+    37→    37→  loadLearning,
+    38→    38→  saveLearning,
+    39→    39→  todayISO,
+    40→    40→  EMPTY_LEARNING,
+    41→    41→  type LearningState,
+    42→    42→  type XpEvent,
+    43→    43→} from "@/lib/learning";
+    44→    44→import { Button } from "@/components/ui/button";
+    45→    45→import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+    46→    46→import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+    47→    47→import {
+    48→    48→  Select,
+    49→    49→  SelectContent,
+    50→    50→  SelectItem,
+    51→    51→  SelectTrigger,
+    52→    52→  SelectValue,
+    53→    53→} from "@/components/ui/select";
+    54→    54→import {
+    55→    55→  Play,
+    56→    56→  Pause,
+    57→    57→  SkipBack,
+    58→    58→  SkipForward,
+    59→    59→  ChevronsRight,
+    60→    60→  RotateCcw,
+    61→    61→  Workflow,
+    62→    62→  Sparkles,
+    63→    63→  MousePointerClick,
+    64→    64→  AlertTriangle,
+    65→    65→  AudioLines,
+    66→    66→  Code2,
+    67→    67→  Loader2,
+    68→    68→  Target,
+    69→    69→  Check,
+    70→    70→  X,
+    71→    71→  Flame,
+    72→    72→  CircleDot,
+    73→    73→  HelpCircle,
+    74→    74→  Keyboard,
+    75→    75→  Share2,
+    76→    76→  BarChart3,
+    77→    77→  FileDown,
+    78→    78→  Repeat,
+    79→    79→  Layers,
+    80→    80→  Volume2,
+    81→    81→  VolumeX,
+    82→    82→  Gauge,
+    83→    83→  Wand2,
+    84→    84→  Table2,
+    85→    85→  Flag,
+    86→    86→  Clock,
+    87→    87→  ClipboardCopy,
+    88→    88→  Download,
+    89→    89→  Eraser,
+    90→    90→  Maximize2,
+    91→    91→  Minimize2,
+    92→    92→  ChevronLeft,
+    93→    93→  ChevronRight,
+    94→    94→  WrapText,
+    95→    95→  PanelLeftClose,
+    96→    96→  PanelLeftOpen,
+    97→    97→  PanelRightClose,
+    98→    98→  PanelRightOpen,
+    99→    99→  PanelTopClose,
+   100→   100→  PanelTopOpen,
+   101→   101→} from "lucide-react";
+   102→   102→import {
+   103→   103→  Dialog,
+   104→   104→  DialogContent,
+   105→   105→  DialogDescription,
+   106→   106→  DialogHeader,
+   107→   107→  DialogTitle,
+   108→   108→} from "@/components/ui/dialog";
+   109→   109→import {
+   110→   110→  Popover,
+   111→   111→  PopoverContent,
+   112→   112→  PopoverTrigger,
+   113→   113→} from "@/components/ui/popover";
+   114→   114→
+   115→   115→const SPEEDS = [
+   116→   116→  { value: "900", label: "0.5x" },
+   117→   117→  { value: "420", label: "1x" },
+   118→   118→  { value: "180", label: "2x" },
+   119→   119→  { value: "70", label: "5x" },
+   120→   120→];
+   121→   121→
+   122→   122→const SHORTCUTS = [
+   123→   123→  { keys: "Space", label: "Play / pause" },
+   124→   124→  { keys: "→", label: "Next step" },
+   125→   125→  { keys: "←", label: "Previous step" },
+   126→   126→  { keys: "Shift + →", label: "Jump 5 steps forward" },
+   127→   127→  { keys: "Shift + ←", label: "Jump 5 steps back" },
+   128→   128→  { keys: "Home", label: "Jump to first step" },
+   129→   129→  { keys: "End", label: "Jump to last step" },
+   130→   130→  { keys: "[", label: "Previous console output" },
+   131→   131→  { keys: "]", label: "Next console output" },
+   132→   132→  { keys: "B", label: "Toggle breakpoint at current line" },
+   133→   133→  { keys: "L", label: "Toggle loop playback" },
+   134→   134→  { keys: "N", label: "Toggle voice narration" },
+   135→   135→  { keys: "S", label: "Toggle sound effects" },
+   136→   136→  { keys: "F", label: "Toggle focus mode" },
+   137→   137→  { keys: "- / +", label: "Slower / faster playback" },
+   138→   138→  { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
+   139→   139→  { keys: "?", label: "Show this help" },
+   140→   140→];
+   141→   141→
+   142→   142→const LANG_HINTS: Record<string, string> = {
+   143→   143→  javascript: "Supports let/const, if/else, while/for, functions, arrays, console.log",
+   144→   144→  python: "Simulated by AI: def, for/while, if/elif/else, lists, print, f-strings",
+   145→   145→  cpp: "Simulated by AI: main(), if/else, for/while, arrays, cout, functions",
+   146→   146→  java: "Simulated by AI: classes, main(), if/else, for/while, System.out.println",
+   147→   147→  go: "Simulated by AI: package main, fmt.Println, for loops, := short vars",
+   148→   148→  ruby: "Simulated by AI: def...end, puts, while, each blocks, string interpolation",
+   149→   149→  sql: "Runs in a mini in-browser database: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, DROP",
+   150→   150→};
+   151→   151→
+   152→   152→// collapsed-pane grid templates, keyed by `${left}${center}${right}` (1 = collapsed)
+   153→   153→const PANE_GRID: Record<string, string> = {
+   154→   154→  "000": "xl:grid-cols-[360px_minmax(0,1fr)_420px]",
+   155→   155→  "001": "xl:grid-cols-[360px_minmax(0,1fr)_44px]",
+   156→   156→  "010": "xl:grid-cols-[360px_44px_420px]",
+   157→   157→  "011": "xl:grid-cols-[360px_44px_44px]",
+   158→   158→  "100": "xl:grid-cols-[44px_minmax(0,1fr)_420px]",
+   159→   159→  "101": "xl:grid-cols-[44px_minmax(0,1fr)_44px]",
+   160→   160→  "110": "xl:grid-cols-[44px_44px_420px]",
+   161→   161→  "111": "xl:grid-cols-[44px_44px_44px]",
+   162→   162→};
+   163→   163→
+   164→   164→// slim collapsed pane: horizontal bar on mobile, full-height vertical rail on xl
+   165→   165→function PaneRail({
+   166→   166→  side,
+   167→   167→  label,
+   168→   168→  icon,
+   169→   169→  onExpand,
+   170→   170→}: {
+   171→   171→  side: "left" | "center" | "right";
+   172→   172→  label: string;
+   173→   173→  icon: ReactNode;
+   174→   174→  onExpand: () => void;
+   175→   175→}) {
+   176→   176→  const ExpandIcon =
+   177→   177→    side === "left" ? PanelLeftOpen : side === "right" ? PanelRightOpen : PanelTopOpen;
+   178→   178→  return (
+   179→   179→    <div className="flex flex-row items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm xl:h-[calc(100vh-8.5rem)] xl:flex-col xl:items-center xl:gap-3 xl:px-0 xl:py-3">
+   180→   180→      <Button
+   181→   181→        variant="ghost"
+   182→   182→        size="icon"
+   183→   183→        className="h-8 w-8 shrink-0 text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700"
+   184→   184→        onClick={onExpand}
+   185→   185→        aria-label={`Expand ${label} pane`}
+   186→   186→        title={`Expand ${label} pane`}
+   187→   187→      >
+   188→   188→        <ExpandIcon className="h-4 w-4" />
+   189→   189→      </Button>
+   190→   190→      <span className="shrink-0 text-zinc-400" aria-hidden>
+   191→   191→        {icon}
+   192→   192→      </span>
+   193→   193→      <button
+   194→   194→        onClick={onExpand}
+   195→   195→        className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 transition-colors hover:text-emerald-600 xl:rotate-180 xl:[writing-mode:vertical-rl]"
+   196→   196→        aria-label={`Expand ${label} pane`}
+   197→   197→        title={`Expand ${label} pane`}
+   198→   198→      >
+   199→   199→        {label}
+   200→   200→      </button>
+   201→   201→    </div>
+   202→   202→  );
+   203→   203→}
+   204→   204→
+   205→   205→const CODE_EXT: Record<string, string> = {
+   206→   206→  javascript: "js",
+   207→   207→  python: "py",
+   208→   208→  cpp: "cpp",
+   209→   209→  java: "java",
+   210→   210→  go: "go",
+   211→   211→  ruby: "rb",
+   212→   212→  sql: "sql",
+   213→   213→};
+   214→   214→
+   215→   215→const KNOWN_LANGS = new Set(LANGUAGES.map((l) => l.id));
+   216→   216→const langLabel = (id: string) => LANGUAGES.find((l) => l.id === id)?.label ?? id;
+   217→   217→
+   218→   218→export default function Home() {
+   219→   219→  const [language, setLanguage] = useState<string>("javascript");
+   220→   220→  const [code, setCode] = useState<string>(SAMPLES[0].code);
+   221→   221→  const [result, setResult] = useState<CompileResult | null>(() => compileAndTrace(SAMPLES[0].code));
+   222→   222→  const [sqlRun, setSqlRun] = useState<SqlRunResult | null>(null);
+   223→   223→  const [vizCode, setVizCode] = useState<string>(SAMPLES[0].code);
+   224→   224→  const [stepIdx, setStepIdx] = useState(0);
+   225→   225→  const [playing, setPlaying] = useState(false);
+   226→   226→  const [speedMs, setSpeedMs] = useState(420);
+   227→   227→  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+   228→   228→  const [analyzing, setAnalyzing] = useState(false);
+   229→   229→  const [analyzeError, setAnalyzeError] = useState("");
+   230→   230→  const isSql = language === "sql";
+   231→   231→  const runsLocally = language === "javascript" || isSql;
+   232→   232→  const [predictMode, setPredictMode] = useState(false);
+   233→   233→  const [pendingQ, setPendingQ] = useState<PredictQuestion | null>(null);
+   234→   234→  const [predScore, setPredScore] = useState({ correct: 0, wrong: 0, streak: 0, best: 0 });
+   235→   235→  const [breakpoints, setBreakpoints] = useState<Set<number>>(new Set());
+   236→   236→  const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
+   237→   237→  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+   238→   238→  const [schemaOpen, setSchemaOpen] = useState(false);
+   239→   239→  // query history: last SQL scripts that were actually run (persisted)
+   240→   240→  const [sqlHistory, setSqlHistory] = useState<string[]>([]);
+   241→   241→  const [loop, setLoop] = useState(false);
+   242→   242→  const [narrate, setNarrate] = useState(false);
+   243→   243→  const [sfxOn, setSfxOn] = useState(true);
+   244→   244→  const [focusMode, setFocusMode] = useState(false);
+   245→   245→  const [wrapOutput, setWrapOutput] = useState(true);
+   246→   246→  const [restored, setRestored] = useState(false);
+   247→   247→
+   248→   248→  // ------------------------- collapsible panes -------------------------
+   249→   249→  const [leftCollapsed, setLeftCollapsed] = useState(false);
+   250→   250→  const [centerCollapsed, setCenterCollapsed] = useState(false);
+   251→   251→  const [rightCollapsed, setRightCollapsed] = useState(false);
+   252→   252→  useEffect(() => {
+   253→   253→    try {
+   254→   254→      const read = (k: string) => localStorage.getItem(k) === "1";
+   255→   255→      setLeftCollapsed(read("cv-pane-left"));
+   256→   256→      setCenterCollapsed(read("cv-pane-center"));
+   257→   257→      setRightCollapsed(read("cv-pane-right"));
+   258→   258→    } catch {}
+   259→   259→  }, []);
+   260→   260→  useEffect(() => {
+   261→   261→    try {
+   262→   262→      localStorage.setItem("cv-pane-left", leftCollapsed ? "1" : "0");
+   263→   263→    } catch {}
+   264→   264→  }, [leftCollapsed]);
+   265→   265→  useEffect(() => {
+   266→   266→    try {
+   267→   267→      localStorage.setItem("cv-pane-center", centerCollapsed ? "1" : "0");
+   268→   268→    } catch {}
+   269→   269→  }, [centerCollapsed]);
+   270→   270→  useEffect(() => {
+   271→   271→    try {
+   272→   272→      localStorage.setItem("cv-pane-right", rightCollapsed ? "1" : "0");
+   273→   273→    } catch {}
+   274→   274→  }, [rightCollapsed]);
+   275→   275→  const outputRef = useRef<HTMLDivElement>(null);
+   276→   276→  const { toast } = useToast();
+   277→   277→
+   278→   278→  // ------------------------- learning & engagement -------------------------
+   279→   279→  const [sideTab, setSideTab] = useState("vars");
+   280→   280→  const [learning, setLearning] = useState<LearningState>(EMPTY_LEARNING);
+   281→   281→  const learningRef = useRef(learning);
+   282→   282→  learningRef.current = learning;
+   283→   283→
+   284→   284→  // apply XP events, persist progress and toast achievements / level ups
+   285→   285→  const award = useCallback(
+   286→   286→    (events: XpEvent[]) => {
+   287→   287→      if (events.length === 0) return;
+   288→   288→      const res = applyEvents(learningRef.current, events);
+   289→   289→      learningRef.current = res.state;
+   290→   290→      setLearning(res.state);
+   291→   291→      saveLearning(res.state);
+   292→   292→      if (res.unlockedAchievements.length > 0) {
+   293→   293→        toast({
+   294→   294→          title:
+   295→   295→            res.unlockedAchievements.length === 1
+   296→   296→              ? `Achievement unlocked: ${res.unlockedAchievements[0].title}`
+   297→   297→              : `${res.unlockedAchievements.length} achievements unlocked!`,
+   298→   298→          description: res.unlockedAchievements.map((a) => a.title).join(" · "),
+   299→   299→        });
+   300→   300→      } else if (res.leveledUpTo) {
+   301→   301→        toast({
+   302→   302→          title: `Level up — you are now level ${res.leveledUpTo}`,
+   303→   303→          description: `+${res.gainedXp} XP earned. Keep exploring to level up again.`,
+   304→   304→        });
+   305→   305→      }
+   306→   306→    },
+   307→   307→    [toast],
+   308→   308→  );
+   309→   309→
+   310→   310→  // restore saved learning progress after mount (no SSR data, so no
+   311→   311→  // hydration mismatch)
+   312→   312→  useEffect(() => {
+   313→   313→    setLearning(loadLearning());
+   314→   314→    try {
+   315→   315→      const saved = JSON.parse(localStorage.getItem("codelens-sql-history") ?? "[]");
+   316→   316→      if (Array.isArray(saved)) setSqlHistory(saved.filter((s) => typeof s === "string").slice(0, 10));
+   317→   317→    } catch {
+   318→   318→      /* corrupted history — start fresh */
+   319→   319→    }
+   320→   320→    try {
+   321→   321→      const tab = localStorage.getItem("cv-side-tab");
+   322→   322→      if (typeof tab === "string" && tab) setSideTab(tab);
+   323→   323→    } catch {
+   324→   324→      /* storage unavailable */
+   325→   325→    }
+   326→   326→  }, []);
+   327→   327→
+   328→   328→  const steps = useMemo(() => result?.steps ?? [], [result]);
+   329→   329→  const flow = result?.flow;
+   330→   330→  const currentStep = steps.length > 0 ? steps[Math.min(stepIdx, steps.length - 1)] : null;
+   331→   331→
+   332→   332→  const visualize = useCallback(async (src: string, lang: string) => {
+   333→   333→    setAnalyzing(true);
+   334→   334→    setAnalyzeError("");
+   335→   335→    setStepIdx(0);
+   336→   336→    setPlaying(false);
+   337→   337→    setSelectedNodeId(null);
+   338→   338→    setPendingQ(null);
+   339→   339→    setPredScore({ correct: 0, wrong: 0, streak: 0, best: 0 });
+   340→   340→    setBreakpoints(new Set());
+   341→   341→    setPausedByBreakpoint(false);
+   342→   342→    setSqlRun(null);
+   343→   343→    try {
+   344→   344→      if (lang === "javascript") {
+   345→   345→        setResult(compileAndTrace(src));
+   346→   346→      } else if (lang === "sql") {
+   347→   347→        const { result: sqlResult, run } = sqlToCompileResult(src);
+   348→   348→        setSqlRun(run);
+   349→   349→        setResult(sqlResult);
+   350→   350→        // remember this script in query history (most recent first, no dupes)
+   351→   351→        if (src.trim()) {
+   352→   352→          setSqlHistory((h) => {
+   353→   353→            const next = [src, ...h.filter((x) => x !== src)].slice(0, 10);
+   354→   354→            try {
+   355→   355→              localStorage.setItem("codelens-sql-history", JSON.stringify(next));
+   356→   356→            } catch {
+   357→   357→              /* storage full or blocked — history just won't persist */
+   358→   358→            }
+   359→   359→            return next;
+   360→   360→          });
+   361→   361→        }
+   362→   362→      } else {
+   363→   363→        const res = await fetch("/api/analyze", {
+   364→   364→          method: "POST",
+   365→   365→          headers: { "Content-Type": "application/json" },
+   366→   366→          body: JSON.stringify({ code: src, language: lang }),
+   367→   367→        });
+   368→   368→        const data = await res.json();
+   369→   369→        if (!res.ok) throw new Error(data.error || "Analysis failed");
+   370→   370→        setResult(aiTraceToResult(data.trace));
+   371→   371→      }
+   372→   372→      setVizCode(src);
+   373→   373→      award([{ type: "visualize", language: lang }]);
+   374→   374→    } catch (e) {
+   375→   375→      setAnalyzeError(e instanceof Error ? e.message : "Something went wrong");
+   376→   376→    } finally {
+   377→   377→      setAnalyzing(false);
+   378→   378→    }
+   379→   379→  }, [award]);
+   380→   380→
+   381→   381→  // restore a shared link (#s=...) or the locally saved draft on first mount
+   382→   382→  useEffect(() => {
+   383→   383→    const hash = window.location.hash.slice(1);
+   384→   384→    if (hash.startsWith("s=")) {
+   385→   385→      const payload = decodeShare(hash.slice(2));
+   386→   386→      if (payload?.c) {
+   387→   387→        const lang =
+   388→   388→          typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
+   389→   389→        setLanguage(lang);
+   390→   390→        setCode(payload.c);
+   391→   391→        visualize(payload.c, lang);
+   392→   392→        toast({
+   393→   393→          title: "Shared program loaded",
+   394→   394→          description: "The code from your share link is ready to visualize.",
+   395→   395→        });
+   396→   396→        setRestored(true);
+   397→   397→        return;
+   398→   398→      }
+   399→   399→    }
+   400→   400→    try {
+   401→   401→      const saved = localStorage.getItem("cv-draft");
+   402→   402→      if (saved) {
+   403→   403→        const payload = JSON.parse(saved) as { l?: string; c?: string };
+   404→   404→        if (payload.c && typeof payload.c === "string") {
+   405→   405→          const lang =
+   406→   406→            typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
+   407→   407→          setLanguage(lang);
+   408→   408→          setCode(payload.c);
+   409→   409→          // visualize the restored draft so the canvas matches the editor
+   410→   410→          if (lang === "javascript" || lang === "sql") {
+   411→   411→            visualize(payload.c, lang);
+   412→   412→          }
+   413→   413→        }
+   414→   414→      }
+   415→   415→    } catch {
+   416→   416→      // ignore malformed drafts
+   417→   417→    }
+   418→   418→    setRestored(true);
+   419→   419→  }, []);
+   420→   420→
+   421→   421→  // autosave the editor draft so a refresh never loses work
+   422→   422→  useEffect(() => {
+   423→   423→    if (!restored) return;
+   424→   424→    try {
+   425→   425→      localStorage.setItem("cv-draft", JSON.stringify({ l: language, c: code }));
+   426→   426→    } catch {
+   427→   427→      // storage may be unavailable (private mode)
+   428→   428→    }
+   429→   429→  }, [code, language, restored]);
+   430→   430→
+   431→   431→  // remember which inspector tab was last open
+   432→   432→  useEffect(() => {
+   433→   433→    if (!restored) return;
+   434→   434→    try {
+   435→   435→      localStorage.setItem("cv-side-tab", sideTab);
+   436→   436→    } catch {
+   437→   437→      /* storage unavailable (private mode) */
+   438→   438→    }
+   439→   439→  }, [sideTab, restored]);
+   440→   440→
+   441→   441→  // restore saved playback preferences after mount (lazily, so the server
+   442→   442→  // render matches the first client render — no hydration mismatch)
+   443→   443→  const prefsRestoredRef = useRef(false);
+   444→   444→  useEffect(() => {
+   445→   445→    try {
+   446→   446→      const savedSpeed = Number(localStorage.getItem("cv-speed"));
+   447→   447→      if (SPEEDS.some((s) => s.value === String(savedSpeed))) setSpeedMs(savedSpeed);
+   448→   448→      setNarrate(localStorage.getItem("cv-narrate") === "1");
+   449→   449→      setLoop(localStorage.getItem("cv-loop") === "1");
+   450→   450→      setSfxOn(localStorage.getItem("cv-sfx") !== "0");
+   451→   451→    } catch {
+   452→   452→      /* storage unavailable (private mode) */
+   453→   453→    }
+   454→   454→    prefsRestoredRef.current = true;
+   455→   455→  }, []);
+   456→   456→
+   457→   457→  // playback (paused while a prediction is pending or predict mode is on;
+   458→   458→  // pauses automatically when the next step hits a breakpoint; restarts
+   459→   459→  // from step 0 when loop playback is enabled)
+   460→   460→  useEffect(() => {
+   461→   461→    if (!playing || predictMode || steps.length === 0) return;
+   462→   462→    const t = setTimeout(() => {
+   463→   463→      let next = stepIdx + 1;
+   464→   464→      if (next > steps.length - 1) {
+   465→   465→        if (loop) {
+   466→   466→          next = 0;
+   467→   467→        } else {
+   468→   468→          setPlaying(false);
+   469→   469→          return;
+   470→   470→        }
+   471→   471→      }
+   472→   472→      setStepIdx(next);
+   473→   473→      if (breakpoints.has(steps[next].line)) {
+   474→   474→        setPlaying(false);
+   475→   475→        setPausedByBreakpoint(true);
+   476→   476→      }
+   477→   477→    }, speedMs);
+   478→   478→    return () => clearTimeout(t);
+   479→   479→  }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode, loop]);
+   480→   480→
+   481→   481→  // voice narration: speak each step description (and its output) as it appears
+   482→   482→  useEffect(() => {
+   483→   483→    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+   484→   484→    if (!narrate) {
+   485→   485→      window.speechSynthesis.cancel();
+   486→   486→      return;
+   487→   487→    }
+   488→   488→    const s = steps[Math.min(stepIdx, steps.length - 1)];
+   489→   489→    if (!s) return;
+   490→   490→    window.speechSynthesis.cancel();
+   491→   491→    const text = s.output ? `${s.desc}. Output: ${s.output}` : s.desc;
+   492→   492→    const utter = new SpeechSynthesisUtterance(text);
+   493→   493→    utter.rate = 1.05;
+   494→   494→    window.speechSynthesis.speak(utter);
+   495→   495→  }, [narrate, stepIdx, steps]);
+   496→   496→
+   497→   497→  // keep the sound engine in sync with the toggle and remember the preference
+   498→   498→  useEffect(() => {
+   499→   499→    sfx.setEnabled(sfxOn);
+   500→   500→    if (!prefsRestoredRef.current) return;
+   501→   501→    try {
+   502→   502→      localStorage.setItem("cv-sfx", sfxOn ? "1" : "0");
+   503→   503→    } catch {
+   504→   504→      /* storage unavailable */
+   505→   505→    }
+   506→   506→  }, [sfxOn]);
+   507→   507→
+   508→   508→  // remember playback preferences across refreshes (speed, narration, loop)
+   509→   509→  useEffect(() => {
+   510→   510→    if (!prefsRestoredRef.current) return;
+   511→   511→    try {
+   512→   512→      localStorage.setItem("cv-speed", String(speedMs));
+   513→   513→      localStorage.setItem("cv-narrate", narrate ? "1" : "0");
+   514→   514→      localStorage.setItem("cv-loop", loop ? "1" : "0");
+   515→   515→    } catch {
+   516→   516→      /* storage unavailable (private mode) */
+   517→   517→    }
+   518→   518→  }, [speedMs, narrate, loop]);
+   519→   519→
+   520→   520→  // play a sound effect for each executed step (breaks, value changes, prints, finish, ...)
+   521→   521→  const prevSfxStepRef = useRef(-1);
+   522→   522→  useEffect(() => {
+   523→   523→    const prev = prevSfxStepRef.current;
+   524→   524→    prevSfxStepRef.current = stepIdx;
+   525→   525→    if (!sfxOn || steps.length === 0 || stepIdx < 0) return;
+   526→   526→    const cur = steps[stepIdx];
+   527→   527→    if (!cur) return;
+   528→   528→    const delta = stepIdx - prev;
+   529→   529→    if (delta === -1) {
+   530→   530→      sfx.play("back");
+   531→   531→      return;
+   532→   532→    }
+   533→   533→    const landedOnEnd = cur.nodeId === "__end__";
+   534→   534→    // scrubbing across many steps stays silent, except when landing on the finish
+   535→   535→    if (delta !== 1 && !landedOnEnd) return;
+   536→   536→    const prevStep = delta === 1 && prev >= 0 && prev < steps.length ? steps[prev] : null;
+   537→   537→    const nodeKind = flow?.nodes.get(cur.nodeId)?.kind;
+   538→   538→    sfx.play(classifyStepSound(prevStep, cur, nodeKind));
+   539→   539→  }, [stepIdx, steps, sfxOn, flow]);
+   540→   540→
+   541→   541→  // pause playback + clear the breakpoint-hit badge (used by every manual control)
+   542→   542→  const stop = useCallback(() => {
+   543→   543→    setPlaying(false);
+   544→   544→    setPausedByBreakpoint(false);
+   545→   545→  }, []);
+   546→   546→
+   547→   547→  const toggleBreakpoint = useCallback(
+   548→   548→    (line: number) => {
+   549→   549→      if (!line || line <= 0) return;
+   550→   550→      const had = breakpoints.has(line);
+   551→   551→      const next = new Set(breakpoints);
+   552→   552→      if (had) next.delete(line);
+   553→   553→      else next.add(line);
+   554→   554→      setBreakpoints(next);
+   555→   555→      if (!had) award([{ type: "breakpoint" }]);
+   556→   556→    },
+   557→   557→    [breakpoints, award],
+   558→   558→  );
+   559→   559→
+   560→   560→  // indexes of steps that produced console output (for timeline markers + jumps)
+   561→   561→  const outputIdxs = useMemo(() => {
+   562→   562→    const idxs: number[] = [];
+   563→   563→    steps.forEach((s, i) => {
+   564→   564→      if (s.output) idxs.push(i);
+   565→   565→    });
+   566→   566→    return idxs;
+   567→   567→  }, [steps]);
+   568→   568→
+   569→   569→  const jumpOutput = useCallback(
+   570→   570→    (dir: 1 | -1) => {
+   571→   571→      if (steps.length === 0) return;
+   572→   572→      const cur = Math.min(stepIdx, steps.length - 1);
+   573→   573→      if (dir === 1) {
+   574→   574→        const next = outputIdxs.find((i) => i > cur);
+   575→   575→        if (next !== undefined) {
+   576→   576→          stop();
+   577→   577→          setStepIdx(next);
+   578→   578→        }
+   579→   579→      } else {
+   580→   580→        const before = outputIdxs.filter((i) => i < cur);
+   581→   581→        const prev = before[before.length - 1];
+   582→   582→        if (prev !== undefined) {
+   583→   583→          stop();
+   584→   584→          setStepIdx(prev);
+   585→   585→        }
+   586→   586→      }
+   587→   587→    },
+   588→   588→    [stepIdx, steps.length, outputIdxs, stop],
+   589→   589→  );
+   590→   590→
+   591→   591→  // toolbar availability for the console output navigation buttons
+   592→   592→  const clampedStepIdx = Math.min(stepIdx, steps.length - 1);
+   593→   593→  const hasNextOutput = outputIdxs.some((i) => i > clampedStepIdx);
+   594→   594→  const hasPrevOutput = outputIdxs.some((i) => i < clampedStepIdx);
+   595→   595→
+   596→   596→  // step-forward request: goes through the prediction gate when predict mode is on
+   597→   597→  const requestNext = useCallback(() => {
+   598→   598→    if (steps.length === 0) return;
+   599→   599→    const nextIdx = Math.min(stepIdx + 1, steps.length - 1);
+   600→   600→    if (nextIdx === stepIdx) return;
+   601→   601→    if (predictMode && !pendingQ) {
+   602→   602→      const q = makePrediction(steps, stepIdx, flow);
+   603→   603→      if (q) {
+   604→   604→        stop();
+   605→   605→        setPendingQ(q);
+   606→   606→        return;
+   607→   607→      }
+   608→   608→    }
+   609→   609→    stop();
+   610→   610→    setStepIdx(nextIdx);
+   611→   611→  }, [steps, stepIdx, flow, predictMode, pendingQ, stop]);
+   612→   612→
+   613→   613→  const resolvePrediction = (correct: boolean) => {
+   614→   614→    const streak = correct ? predScore.streak + 1 : 0;
+   615→   615→    setPredScore((s) => ({
+   616→   616→      correct: s.correct + (correct ? 1 : 0),
+   617→   617→      wrong: s.wrong + (correct ? 0 : 1),
+   618→   618→      streak,
+   619→   619→      best: Math.max(s.best, streak),
+   620→   620→    }));
+   621→   621→    award([{ type: "predict", correct, streak }]);
+   622→   622→    setPendingQ(null);
+   623→   623→    stop();
+   624→   624→    setStepIdx((i) => Math.min(i + 1, steps.length - 1));
+   625→   625→  };
+   626→   626→
+   627→   627→  const skipPrediction = () => {
+   628→   628→    setPendingQ(null);
+   629→   629→    setPredScore((s) => ({ ...s, streak: 0 }));
+   630→   630→    stop();
+   631→   631→    setStepIdx((i) => Math.min(i + 1, steps.length - 1));
+   632→   632→  };
+   633→   633→
+   634→   634→  // keyboard shortcuts
+   635→   635→  useEffect(() => {
+   636→   636→    const onKey = (e: KeyboardEvent) => {
+   637→   637→      const tag = (e.target as HTMLElement)?.tagName;
+   638→   638→      if (tag === "TEXTAREA" || tag === "INPUT") return;
+   639→   639→      if (e.key === "ArrowRight") {
+   640→   640→        e.preventDefault();
+   641→   641→        if (e.shiftKey) {
+   642→   642→          // Shift + → → leap 5 steps ahead
+   643→   643→          if (steps.length === 0) return;
+   644→   644→          stop();
+   645→   645→          setStepIdx((i) => Math.max(0, Math.min(i + 5, steps.length - 1)));
+   646→   646→        } else {
+   647→   647→          requestNext();
+   648→   648→        }
+   649→   649→      } else if (e.key === "ArrowLeft") {
+   650→   650→        e.preventDefault();
+   651→   651→        stop();
+   652→   652→        setStepIdx((i) => Math.max(i - (e.shiftKey ? 5 : 1), 0));
+   653→   653→      } else if (e.key === " ") {
+   654→   654→        e.preventDefault();
+   655→   655→        if (predictMode) return;
+   656→   656→        setPausedByBreakpoint(false);
+   657→   657→        setPlaying((p) => !p);
+   658→   658→      } else if (e.key === "Home") {
+   659→   659→        e.preventDefault();
+   660→   660→        stop();
+   661→   661→        setStepIdx(0);
+   662→   662→      } else if (e.key === "End") {
+   663→   663→        e.preventDefault();
+   664→   664→        stop();
+   665→   665→        setStepIdx(Math.max(steps.length - 1, 0));
+   666→   666→      } else if (e.key === "[") {
+   667→   667→        e.preventDefault();
+   668→   668→        jumpOutput(-1);
+   669→   669→      } else if (e.key === "]") {
+   670→   670→        e.preventDefault();
+   671→   671→        jumpOutput(1);
+   672→   672→      } else if (e.key === "?") {
+   673→   673→        e.preventDefault();
+   674→   674→        setShortcutsOpen((o) => !o);
+   675→   675→      } else if (e.key.toLowerCase() === "b") {
+   676→   676→        const ln = steps[Math.min(stepIdx, steps.length - 1)]?.line;
+   677→   677→        if (ln && ln > 0) toggleBreakpoint(ln);
+   678→   678→      } else if (e.key.toLowerCase() === "l") {
+   679→   679→        e.preventDefault();
+   680→   680→        setLoop((l) => !l);
+   681→   681→      } else if (e.key.toLowerCase() === "n") {
+   682→   682→        e.preventDefault();
+   683→   683→        setNarrate((v) => !v);
+   684→   684→      } else if (e.key.toLowerCase() === "s") {
+   685→   685→        e.preventDefault();
+   686→   686→        setSfxOn((v) => !v);
+   687→   687→      } else if (e.key.toLowerCase() === "f") {
+   688→   688→        e.preventDefault();
+   689→   689→        setFocusMode((v) => !v);
+   690→   690→      } else if (e.key === "-" || e.key === "_") {
+   691→   691→        // step down one playback speed (slower)
+   692→   692→        e.preventDefault();
+   693→   693→        setSpeedMs((cur) => {
+   694→   694→          const idx = SPEEDS.findIndex((s) => Number(s.value) === cur);
+   695→   695→          return Number(SPEEDS[Math.max(0, idx - 1)].value);
+   696→   696→        });
+   697→   697→      } else if (e.key === "=" || e.key === "+") {
+   698→   698→        // step up one playback speed (faster)
+   699→   699→        e.preventDefault();
+   700→   700→        setSpeedMs((cur) => {
+   701→   701→          const idx = SPEEDS.findIndex((s) => Number(s.value) === cur);
+   702→   702→          return Number(SPEEDS[Math.min(SPEEDS.length - 1, idx + 1)].value);
+   703→   703→        });
+   704→   704→      }
+   705→   705→    };
+   706→   706→    window.addEventListener("keydown", onKey);
+   707→   707→    return () => window.removeEventListener("keydown", onKey);
+   708→   708→  }, [requestNext, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx, narrate]);
+   709→   709→
+   710→   710→  const activeNodeId = useMemo(() => {
+   711→   711→    if (!currentStep || !flow) return null;
+   712→   712→    return currentStep.nodeId === "__end__" ? flow.mainEndId : currentStep.nodeId;
+   713→   713→  }, [currentStep, flow]);
+   714→   714→
+   715→   715→  const visitedIds = useMemo(() => {
+   716→   716→    const s = new Set<string>();
+   717→   717→    for (let i = 0; i <= Math.min(stepIdx, steps.length - 1); i++) {
+   718→   718→      let id = steps[i]?.nodeId;
+   719→   719→      if (!id) continue;
+   720→   720→      if (id === "__end__" && flow) id = flow.mainEndId;
+   721→   721→      s.add(id);
+   722→   722→    }
+   723→   723→    return s;
+   724→   724→  }, [steps, stepIdx, flow]);
+   725→   725→
+   726→   726→  const outputsSoFar = useMemo(() => {
+   727→   727→    const out: string[] = [];
+   728→   728→    for (let i = 0; i <= Math.min(stepIdx, steps.length - 1); i++) {
+   729→   729→      if (steps[i]?.output) out.push(steps[i].output as string);
+   730→   730→    }
+   731→   731→    return out;
+   732→   732→  }, [steps, stepIdx]);
+   733→   733→
+   734→   734→  const allOutputs = useMemo(() => {
+   735→   735→    const out: string[] = [];
+   736→   736→    for (const s of steps) {
+   737→   737→      if (s.output) out.push(s.output);
+   738→   738→    }
+   739→   739→    return out;
+   740→   740→  }, [steps]);
+   741→   741→
+   742→   742→  // changed variables vs previous step (clamped so a fresh, shorter trace can
+   743→   743→  // never crash while an old stepIdx is still applied)
+   744→   744→  const changedNames = useMemo(() => {
+   745→   745→    const clamped = Math.min(stepIdx, steps.length - 1);
+   746→   746→    if (!currentStep || clamped <= 0) return new Set<string>();
+   747→   747→    const prev = steps[clamped - 1]?.vars;
+   748→   748→    if (!prev) return new Set<string>();
+   749→   749→    const before = new Map(prev.map((v) => [v.name, v.value]));
+   750→   750→    const changed = new Set<string>();
+   751→   751→    for (const v of currentStep.vars) {
+   752→   752→      if (before.get(v.name) !== v.value) changed.add(v.name);
+   753→   753→    }
+   754→   754→    return changed;
+   755→   755→  }, [currentStep, steps, stepIdx]);
+   756→   756→
+   757→   757→  const activeLine = currentStep && currentStep.line > 0 ? currentStep.line : null;
+   758→   758→  const parseErrorLine = result?.parseError?.line ?? null;
+   759→   759→
+   760→   760→  // derived on-node badges + traversed-edge trail for the flowchart canvas
+   761→   761→  const visual = useMemo(
+   762→   762→    () => computeVisualState(steps, Math.min(stepIdx, steps.length - 1), flow ?? undefined),
+   763→   763→    [steps, stepIdx, flow],
+   764→   764→  );
+   765→   765→
+   766→   766→  const langSamples = useMemo(() => SAMPLES.filter((s) => s.language === language), [language]);
+   767→   767→
+   768→   768→  // --------------------------- learning & engagement ------------------------
+   769→   769→  // featured sample for today, rotating through the library each calendar day
+   770→   770→  const dailyChallenge = useMemo(
+   771→   771→    () =>
+   772→   772→      getDailyChallenge(
+   773→   773→        SAMPLES.map((s) => ({
+   774→   774→          sampleId: s.id,
+   775→   775→          title: s.title,
+   776→   776→          language: s.language,
+   777→   777→          code: s.code,
+   778→   778→        })),
+   779→   779→      ),
+   780→   780→    [],
+   781→   781→  );
+   782→   782→  const dailyDone = learning.stats.dailyCompleted.includes(todayISO());
+   783→   783→  const challengeLoaded =
+   784→   784→    dailyChallenge !== undefined &&
+   785→   785→    vizCode.trim() === dailyChallenge.code.trim() &&
+   786→   786→    language === dailyChallenge.language;
+   787→   787→
+   788→   788→  // reaching the final step completes a run (once per program) and, when the
+   789→   789→  // program matches today's daily challenge, completes the challenge
+   790→   790→  const completedRunRef = useRef("");
+   791→   791→  useEffect(() => {
+   792→   792→    if (steps.length < 2) return;
+   793→   793→    const last = Math.min(stepIdx, steps.length - 1);
+   794→   794→    if (last !== steps.length - 1) return;
+   795→   795→    if (completedRunRef.current === vizCode) return;
+   796→   796→    completedRunRef.current = vizCode;
+   797→   797→    const events: XpEvent[] = [{ type: "complete-run" }];
+   798→   798→    if (challengeLoaded) events.push({ type: "daily-challenge" });
+   799→   799→    award(events);
+   800→   800→  }, [stepIdx, steps, vizCode, challengeLoaded, award]);
+   801→   801→
+   802→   802→  // --------------------------- execution insights ---------------------------
+   803→   803→  const insights = useMemo(() => {
+   804→   804→    const lineCounts = new Map<number, number>();
+   805→   805→    for (const s of steps) {
+   806→   806→      if (s.line > 0) lineCounts.set(s.line, (lineCounts.get(s.line) ?? 0) + 1);
+   807→   807→    }
+   808→   808→    const hot = [...lineCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+   809→   809→    return {
+   810→   810→      total: steps.length,
+   811→   811→      outputs: allOutputs.length,
+   812→   812→      uniqueLines: lineCounts.size,
+   813→   813→      calls: result?.calls?.length ?? 0,
+   814→   814→      hot,
+   815→   815→      maxHits: hot[0]?.[1] ?? 0,
+   816→   816→    };
+   817→   817→  }, [steps, allOutputs, result]);
+   818→   818→
+   819→   819→  // --------------------------- complexity estimate --------------------------
+   820→   820→  const complexity = useMemo<ComplexityReport>(
+   821→   821→    () =>
+   822→   822→      isSql
+   823→   823→        ? {
+   824→   824→            estimate: null,
+   825→   825→            basis:
+   826→   826→              "SQL runs statement by statement — the step count measures executed statements, not loop iterations.",
+   827→   827→            maxLoopDepth: 0,
+   828→   828→            recursion: null,
+   829→   829→            measured: { steps: steps.length, calls: 0, maxCallDepth: 0, uniqueLines: 0 },
+   830→   830→          }
+   831→   831→        : analyzeComplexity(vizCode, result?.program, result?.calls, steps),
+   832→   832→    [isSql, vizCode, result, steps],
+   833→   833→  );
+   834→   834→
+   835→   835→  // --------------------------- editor toolbar actions ---------------------------
+   836→   836→  const copyCode = async () => {
+   837→   837→    const ok = await copyText(code);
+   838→   838→    toast(
+   839→   839→      ok
+   840→   840→        ? { title: "Code copied", description: "Your program is on the clipboard." }
+   841→   841→        : { title: "Copy failed", description: "Your browser blocked clipboard access." },
+   842→   842→    );
+   843→   843→  };
+   844→   844→
+   845→   845→  const downloadCode = () => {
+   846→   846→    const filename = `program.${CODE_EXT[language] ?? "txt"}`;
+   847→   847→    downloadText(code, filename, "text/plain");
+   848→   848→    toast({ title: "Code downloaded", description: filename });
+   849→   849→  };
+   850→   850→
+   851→   851→  const clearEditor = () => {
+   852→   852→    setCode("");
+   853→   853→    toast({
+   854→   854→      title: "Editor cleared",
+   855→   855→      description: "Type a new program, then hit Visualize.",
+   856→   856→    });
+   857→   857→  };
+   858→   858→
+   859→   859→  // --------------------------- console output actions ---------------------------
+   860→   860→  const copyOutput = async () => {
+   861→   861→    const ok = await copyText(outputsSoFar.join("\n"));
+   862→   862→    toast(
+   863→   863→      ok
+   864→   864→        ? {
+   865→   865→            title: `Copied ${outputsSoFar.length} line${outputsSoFar.length === 1 ? "" : "s"}`,
+   866→   866→            description: "The console output is on your clipboard.",
+   867→   867→          }
+   868→   868→        : { title: "Copy failed", description: "Your browser blocked clipboard access." },
+   869→   869→    );
+   870→   870→  };
+   871→   871→
+   872→   872→  const downloadOutput = () => {
+   873→   873→    downloadText(outputsSoFar.join("\n"), "console-output.txt", "text/plain");
+   874→   874→    toast({ title: "Output downloaded", description: "console-output.txt" });
+   875→   875→  };
+   876→   876→
+   877→   877→  const copyShareLink = useCallback(() => {
+   878→   878→    const url = buildShareUrl(language, code);
+   879→   879→    const done = () => {
+   880→   880→      award([{ type: "share" }]);
+   881→   881→      toast({
+   882→   882→        title: "Share link copied",
+   883→   883→        description: "Anyone with this link sees your exact code on this visualizer.",
+   884→   884→      });
+   885→   885→    };
+   886→   886→    if (navigator.clipboard?.writeText) {
+   887→   887→      navigator.clipboard
+   888→   888→        .writeText(url)
+   889→   889→        .then(done)
+   890→   890→        .catch(() => {
+   891→   891→          window.location.hash = `s=${url.split("#s=")[1]}`;
+   892→   892→          done();
+   893→   893→        });
+   894→   894→    } else {
+   895→   895→      window.location.hash = `s=${url.split("#s=")[1]}`;
+   896→   896→      done();
+   897→   897→    }
+   898→   898→  }, [language, code, toast, award]);
+   899→   899→
+   900→   900→  const exportReport = useCallback(() => {
+   901→   901→    if (steps.length === 0) return;
+   902→   902→    const md = buildReportMarkdown({
+   903→   903→      language,
+   904→   904→      code: vizCode,
+   905→   905→      steps,
+   906→   906→      outputs: allOutputs,
+   907→   907→      callCount: result?.calls?.length ?? 0,
+   908→   908→      breakpoints: [...breakpoints].sort((a, b) => a - b),
+   909→   909→    });
+   910→   910→    downloadMarkdown("execution-report.md", md);
+   911→   911→    toast({
+   912→   912→      title: "Report downloaded",
+   913→   913→      description: "execution-report.md contains the summary, step log and console output.",
+   914→   914→    });
+   915→   915→  }, [language, vizCode, steps, allOutputs, result, breakpoints, toast]);
+   916→   916→
+   917→   917→  const loadSample = (id: string) => {
+   918→   918→    const sample = SAMPLES.find((s) => s.id === id);
+   919→   919→    if (!sample) return;
+   920→   920→    setCode(sample.code);
+   921→   921→    if (sample.language !== language) setLanguage(sample.language);
+   922→   922→    visualize(sample.code, sample.language);
+   923→   923→  };
+   924→   924→
+   925→   925→  const changeLanguage = (lang: string) => {
+   926→   926→    if (lang === language) return;
+   927→   927→    setLanguage(lang);
+   928→   928→    const sample = SAMPLES.find((s) => s.language === lang);
+   929→   929→    if (sample) {
+   930→   930→      setCode(sample.code);
+   931→   931→      visualize(sample.code, lang);
+   932→   932→    } else {
+   933→   933→      setResult(null);
+   934→   934→      stop();
+   935→   935→      setStepIdx(0);
+   936→   936→    }
+   937→   937→  };
+   938→   938→
+   939→   939→  // --------------------------- language auto-detection ---------------------------
+   940→   940→  // Auto-detect runs on every Visualize click; when the detector is reasonably
+   941→   941→  // confident and disagrees with the selector, we switch and tell the user.
+   942→   942→  const runVisualize = useCallback(() => {
+   943→   943→    const det = detectLanguage(code);
+   944→   944→    const useLang = det.confidence >= 0.45 ? det.language : language;
+   945→   945→    if (useLang !== language) {
+   946→   946→      setLanguage(useLang);
+   947→   947→      toast({
+   948→   948→        title: `Detected ${langLabel(useLang)}`,
+   949→   949→        description: `Language auto-detected from your code (${confidenceLabel(det.confidence)} confidence).`,
+   950→   950→      });
+   951→   951→    }
+   952→   952→    visualize(code, useLang);
+   953→   953→  }, [code, language, visualize, toast]);
+   954→   954→
+   955→   955→  const autoDetectLanguage = () => {
+   956→   956→    if (!code.trim()) {
+   957→   957→      toast({
+   958→   958→        title: "Nothing to detect",
+   959→   959→        description: "Type or paste some code first.",
+   960→   960→      });
+   961→   961→      return;
+   962→   962→    }
+   963→   963→    const det = detectLanguage(code);
+   964→   964→    setLanguage(det.language);
+   965→   965→    toast({
+   966→   966→      title: `Looks like ${langLabel(det.language)}`,
+   967→   967→      description: `${confidenceLabel(det.confidence)} confidence detection.`,
+   968→   968→    });
+   969→   969→  };
+   970→   970→
+   971→   971→  const handleNodeClick = (nodeId: string) => {
+   972→   972→    setSelectedNodeId(nodeId);
+   973→   973→    // jump to the first step that touches this node
+   974→   974→    const idx = steps.findIndex((st) => {
+   975→   975→      const mapped = st.nodeId === "__end__" && flow ? flow.mainEndId : st.nodeId;
+   976→   976→      return mapped === nodeId;
+   977→   977→    });
+   978→   978→    if (idx >= 0) {
+   979→   979→      stop();
+   980→   980→      setStepIdx(idx);
+   981→   981→    }
+   982→   982→  };
+   983→   983→
+   984→   984→  // auto-scroll console output
+   985→   985→  useEffect(() => {
+   986→   986→    const el = outputRef.current;
+   987→   987→    if (el) el.scrollTop = el.scrollHeight;
+   988→   988→  }, [outputsSoFar.length]);
+   989→   989→
+   990→   990→  const atEnd = steps.length > 0 && stepIdx >= steps.length - 1;
+   991→   991→  const paneKey = `${leftCollapsed ? "1" : "0"}${centerCollapsed ? "1" : "0"}${rightCollapsed ? "1" : "0"}`;
+   992→   992→  const paneGridClass = focusMode ? "" : PANE_GRID[paneKey];
+   993→   993→
+   994→   994→  return (
+   995→   995→    <div className="min-h-screen flex flex-col bg-zinc-50">
+   996→   996→      {/* header */}
+   997→   997→      <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/70">
+   998→   998→        <div className="mx-auto flex h-14 w-full max-w-[1680px] items-center gap-3 px-4">
+   999→   999→          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
+  1000→  1000→            <Workflow className="h-5 w-5" />
+  1001→  1001→          </div>
+  1002→  1002→          <div className="min-w-0">
+  1003→  1003→            <h1 className="truncate text-base font-semibold text-zinc-900">Code Visualizer</h1>
+  1004→  1004→            <p className="hidden truncate text-xs text-zinc-500 sm:block">
+  1005→  1005→              Watch JavaScript, Python, C++, Java, Go, Ruby and SQL execute step by step — flowcharts for code, live tables for databases
+  1006→  1006→            </p>
+  1007→  1007→          </div>
+  1008→  1008→          <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
+  1009→  1009→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">←</kbd>
+  1010→  1010→            <span className="hidden md:inline">/</span>
+  1011→  1011→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">→</kbd>
+  1012→  1012→            <span className="hidden md:inline">step</span>
+  1013→  1013→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">space</kbd>
+  1014→  1014→            <span className="hidden md:inline">play</span>
+  1015→  1015→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">⌘↵</kbd>
+  1016→  1016→            <span className="hidden md:inline">run</span>
+  1017→  1017→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">?</kbd>
+  1018→  1018→            <span className="hidden md:inline">help</span>
+  1019→  1019→            <Button
+  1020→  1020→              variant="ghost"
+  1021→  1021→              size="icon"
+  1022→  1022→              className="h-8 w-8 text-zinc-500 hover:text-zinc-800"
+  1023→  1023→              onClick={() => setShortcutsOpen(true)}
+  1024→  1024→              aria-label="Show keyboard shortcuts"
+  1025→  1025→              title="Keyboard shortcuts"
+  1026→  1026→            >
+  1027→  1027→              <HelpCircle className="h-4 w-4" />
+  1028→  1028→            </Button>
+  1029→  1029→          </div>
+  1030→  1030→        </div>
+  1031→  1031→      </header>
+  1032→  1032→
+  1033→  1033→      <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4">
+  1034→  1034→        <div className={`grid grid-cols-1 gap-4 ${paneGridClass}`}>
+  1035→  1035→          {/* ------------------------------ left: code ------------------------------ */}
+  1036→  1036→          {leftCollapsed && !focusMode ? (
+  1037→  1037→            <PaneRail
+  1038→  1038→              side="left"
+  1039→  1039→              label="Code"
+  1040→  1040→              icon={<Code2 className="h-4 w-4" />}
+  1041→  1041→              onExpand={() => setLeftCollapsed(false)}
+  1042→  1042→            />
+  1043→  1043→          ) : (
+  1044→  1044→          <Card
+  1045→  1045→            className={
+  1046→  1046→              focusMode
+  1047→  1047→                ? "hidden"
+  1048→  1048→                : "flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]"
+  1049→  1049→            }
+  1050→  1050→          >
+  1051→  1051→            <CardHeader className="px-4 pt-4 pb-2">
+  1052→  1052→              <div className="flex items-center gap-2">
+  1053→  1053→                <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
+  1054→  1054→                  <Code2 className="h-4 w-4 text-emerald-600" />
+  1055→  1055→                  Your code
+  1056→  1056→                </CardTitle>
+  1057→  1057→                <div className="ml-auto flex items-center gap-0.5">
+  1058→  1058→                  <Button
+  1059→  1059→                    variant="ghost"
+  1060→  1060→                    size="icon"
+  1061→  1061→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+  1062→  1062→                    onClick={copyCode}
+  1063→  1063→                    disabled={!code.trim()}
+  1064→  1064→                    aria-label="Copy code to clipboard"
+  1065→  1065→                    title="Copy code to clipboard"
+  1066→  1066→                  >
+  1067→  1067→                    <ClipboardCopy className="h-3.5 w-3.5" />
+  1068→  1068→                  </Button>
+  1069→  1069→                  <Button
+  1070→  1070→                    variant="ghost"
+  1071→  1071→                    size="icon"
+  1072→  1072→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+  1073→  1073→                    onClick={downloadCode}
+  1074→  1074→                    disabled={!code.trim()}
+  1075→  1075→                    aria-label="Download code as a file"
+  1076→  1076→                    title="Download code as a file"
+  1077→  1077→                  >
+  1078→  1078→                    <Download className="h-3.5 w-3.5" />
+  1079→  1079→                  </Button>
+  1080→  1080→                  <Button
+  1081→  1081→                    variant="ghost"
+  1082→  1082→                    size="icon"
+  1083→  1083→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+  1084→  1084→                    onClick={clearEditor}
+  1085→  1085→                    disabled={!code.trim()}
+  1086→  1086→                    aria-label="Clear the editor"
+  1087→  1087→                    title="Clear the editor"
+  1088→  1088→                  >
+  1089→  1089→                    <Eraser className="h-3.5 w-3.5" />
+  1090→  1090→                  </Button>
+  1091→  1091→                  <Button
+  1092→  1092→                    variant="ghost"
+  1093→  1093→                    size="icon"
+  1094→  1094→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+  1095→  1095→                    onClick={() => setLeftCollapsed(true)}
+  1096→  1096→                    aria-label="Collapse the code pane"
+  1097→  1097→                    title="Collapse code pane"
+  1098→  1098→                  >
+  1099→  1099→                    <PanelLeftClose className="h-3.5 w-3.5" />
+  1100→  1100→                  </Button>
+  1101→  1101→                </div>
+  1102→  1102→              </div>
+  1103→  1103→              <div className="mt-2 grid grid-cols-2 gap-2">
+  1104→  1104→                <Select value={language} onValueChange={changeLanguage}>
+  1105→  1105→                  <SelectTrigger className="h-9 w-full" aria-label="Programming language">
+  1106→  1106→                    <SelectValue />
+  1107→  1107→                  </SelectTrigger>
+  1108→  1108→                  <SelectContent>
+  1109→  1109→                    <SelectItem value="javascript">JavaScript</SelectItem>
+  1110→  1110→                    <SelectItem value="python">Python</SelectItem>
+  1111→  1111→                    <SelectItem value="cpp">C++</SelectItem>
+  1112→  1112→                    <SelectItem value="java">Java</SelectItem>
+  1113→  1113→                    <SelectItem value="go">Go</SelectItem>
+  1114→  1114→                    <SelectItem value="ruby">Ruby</SelectItem>
+  1115→  1115→                    <SelectItem value="sql">SQL</SelectItem>
+  1116→  1116→                  </SelectContent>
+  1117→  1117→                </Select>
+  1118→  1118→                <Select onValueChange={loadSample} key={language}>
+  1119→  1119→                  <SelectTrigger className="h-9 w-full" aria-label="Load example program">
+  1120→  1120→                    <SelectValue placeholder="Try an example..." />
+  1121→  1121→                  </SelectTrigger>
+  1122→  1122→                  <SelectContent>
+  1123→  1123→                    {langSamples.map((s) => (
+  1124→  1124→                      <SelectItem key={s.id} value={s.id}>
+  1125→  1125→                        {s.name}
+  1126→  1126→                      </SelectItem>
+  1127→  1127→                    ))}
+  1128→  1128→                  </SelectContent>
+  1129→  1129→                </Select>
+  1130→  1130→                <Button
+  1131→  1131→                  variant="outline"
+  1132→  1132→                  size="sm"
+  1133→  1133→                  onClick={autoDetectLanguage}
+  1134→  1134→                  className="col-span-2 h-9 w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+  1135→  1135→                  aria-label="Auto-detect language from the code"
+  1136→  1136→                  title="Auto-detect the language of your code"
+  1137→  1137→                >
+  1138→  1138→                  <Wand2 className="mr-2 h-4 w-4" />
+  1139→  1139→                  Auto-detect language
+  1140→  1140→                </Button>
+  1141→  1141→              </div>
+  1142→  1142→            </CardHeader>
+  1143→  1143→            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+  1144→  1144→              <div className="flex min-h-[260px] flex-1 flex-col">
+  1145→  1145→                <CodeEditor
+  1146→  1146→                  code={code}
+  1147→  1147→                  onChange={setCode}
+  1148→  1148→                  placeholder={
+  1149→  1149→                    language === "sql"
+  1150→  1150→                      ? "CREATE TABLE users (…);\nINSERT INTO users VALUES (…);\nSELECT … FROM users;"
+  1151→  1151→                      : undefined
+  1152→  1152→                  }
+  1153→  1153→                  activeLine={activeLine}
+  1154→  1154→                  errorLine={parseErrorLine}
+  1155→  1155→                  breakpoints={breakpoints}
+  1156→  1156→                  onToggleBreakpoint={toggleBreakpoint}
+  1157→  1157→                  onVisualize={runVisualize}
+  1158→  1158→                />
+  1159→  1159→              </div>
+  1160→  1160→
+  1161→  1161→              {result?.parseError && (
+  1162→  1162→                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+  1163→  1163→                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+  1164→  1164→                  <span>
+  1165→  1165→                    <strong>Line {result.parseError.line}:</strong> {result.parseError.message}
+  1166→  1166→                  </span>
+  1167→  1167→                </div>
+  1168→  1168→              )}
+  1169→  1169→
+  1170→  1170→              {analyzeError && (
+  1171→  1171→                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-700">
+  1172→  1172→                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+  1173→  1173→                  <span>{analyzeError}</span>
+  1174→  1174→                </div>
+  1175→  1175→              )}
+  1176→  1176→
+  1177→  1177→              <Button
+  1178→  1178→                onClick={runVisualize}
+  1179→  1179→                disabled={analyzing}
+  1180→  1180→                className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
+  1181→  1181→                aria-label={runsLocally ? "Visualize code" : "Analyze code with AI"}
+  1182→  1182→              >
+  1183→  1183→                {analyzing ? (
+  1184→  1184→                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+  1185→  1185→                ) : (
+  1186→  1186→                  <Sparkles className="mr-2 h-4 w-4" />
+  1187→  1187→                )}
+  1188→  1188→                {analyzing
+  1189→  1189→                  ? runsLocally
+  1190→  1190→                    ? "Visualizing..."
+  1191→  1191→                    : "AI is simulating..."
+  1192→  1192→                  : runsLocally
+  1193→  1193→                    ? "Visualize"
+  1194→  1194→                    : "Visualize with AI"}
+  1195→  1195→              </Button>
+  1196→  1196→              <p className="text-center text-xs text-zinc-400">{LANG_HINTS[language]}</p>
+  1197→  1197→            </CardContent>
+  1198→  1198→          </Card>
+  1199→  1199→          )}
+  1200→  1200→
+
+[showing lines 1-1200 of 2002; use offset=1201 with limit to continue reading]
