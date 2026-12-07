@@ -116,6 +116,8 @@ const SHORTCUTS = [
   { keys: "Space", label: "Play / pause" },
   { keys: "→", label: "Next step" },
   { keys: "←", label: "Previous step" },
+  { keys: "Shift + →", label: "Jump 5 steps forward" },
+  { keys: "Shift + ←", label: "Jump 5 steps back" },
   { keys: "Home", label: "Jump to first step" },
   { keys: "End", label: "Jump to last step" },
   { keys: "[", label: "Previous console output" },
@@ -125,6 +127,7 @@ const SHORTCUTS = [
   { keys: "N", label: "Toggle voice narration" },
   { keys: "S", label: "Toggle sound effects" },
   { keys: "F", label: "Toggle focus mode" },
+  { keys: "- / +", label: "Slower / faster playback" },
   { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
   { keys: "?", label: "Show this help" },
 ];
@@ -547,11 +550,18 @@ export default function Home() {
       if (tag === "TEXTAREA" || tag === "INPUT") return;
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        requestNext();
+        if (e.shiftKey) {
+          // Shift + → → leap 5 steps ahead
+          if (steps.length === 0) return;
+          stop();
+          setStepIdx((i) => Math.max(0, Math.min(i + 5, steps.length - 1)));
+        } else {
+          requestNext();
+        }
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         stop();
-        setStepIdx((i) => Math.max(i - 1, 0));
+        setStepIdx((i) => Math.max(i - (e.shiftKey ? 5 : 1), 0));
       } else if (e.key === " ") {
         e.preventDefault();
         if (predictMode) return;
@@ -589,6 +599,20 @@ export default function Home() {
       } else if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         setFocusMode((v) => !v);
+      } else if (e.key === "-" || e.key === "_") {
+        // step down one playback speed (slower)
+        e.preventDefault();
+        setSpeedMs((cur) => {
+          const idx = SPEEDS.findIndex((s) => Number(s.value) === cur);
+          return Number(SPEEDS[Math.max(0, idx - 1)].value);
+        });
+      } else if (e.key === "=" || e.key === "+") {
+        // step up one playback speed (faster)
+        e.preventDefault();
+        setSpeedMs((cur) => {
+          const idx = SPEEDS.findIndex((s) => Number(s.value) === cur);
+          return Number(SPEEDS[Math.min(SPEEDS.length - 1, idx + 1)].value);
+        });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1806,7 +1830,9 @@ export default function Home() {
                       outputsSoFar.map((line, i) => (
                         <div
                           key={i}
-                          className={`flex gap-2 leading-6 ${wrapOutput ? "" : "whitespace-nowrap"}`}
+                          className={`flex gap-2 leading-6 ${
+                            i === outputsSoFar.length - 1 ? "strip-in" : ""
+                          } ${wrapOutput ? "" : "whitespace-nowrap"}`}
                         >
                           <span className="select-none text-zinc-600">{i + 1}.</span>
                           <span

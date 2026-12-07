@@ -17,6 +17,36 @@ interface Props {
 
 const LINE_H = 22;
 
+// bracket / quote auto-pairs — keys auto-close, values skip-over when typed
+const PAIRS: Record<string, string> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  '"': '"',
+  "'": "'",
+  "`": "`",
+};
+const CLOSERS = new Set([")", "]", "}", '"', "'", "`"]);
+
+/**
+ * Insert text at the caret while keeping the browser's native undo stack
+ * (execCommand('insertText') is undo-friendly; falls back to a manual DOM
+ * patch + input event so React's controlled state still updates).
+ */
+function insertText(ta: HTMLTextAreaElement, text: string): boolean {
+  try {
+    if (document.execCommand("insertText", false, text)) return true;
+  } catch {
+    /* execCommand unsupported — fall through */
+  }
+  const s = ta.selectionStart;
+  const e = ta.selectionEnd;
+  ta.value = ta.value.slice(0, s) + text + ta.value.slice(e);
+  ta.selectionStart = ta.selectionEnd = s + text.length;
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  return false;
+}
+
 export function CodeEditor({
   code,
   onChange,
@@ -52,7 +82,9 @@ export function CodeEditor({
     }
   }, [activeLine]);
 
-  // Ctrl/Cmd+Enter to visualize
+  // editor keybindings: Ctrl/Cmd+Enter to visualize, Tab to indent, plus
+  // smart typing — auto-indent on Enter, auto-close brackets/quotes,
+  // skip-over closing chars and backspace-deleting empty pairs
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
@@ -60,21 +92,99 @@ export function CodeEditor({
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         onVisualize?.();
+        return;
       }
+      if (readOnly || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // the textarea's live DOM value is always the authoritative content
+      const cur = ta.value;
+      const s = ta.selectionStart;
+      const end = ta.selectionEnd;
+
+      // Tab → insert two spaces (Shift+Tab outdents the line)
       if (e.key === "Tab") {
         e.preventDefault();
-        const start = ta.selectionStart;
-        const end = ta.selectionEnd;
-        const next = code.slice(0, start) + "  " + code.slice(end);
-        onChange(next);
-        requestAnimationFrame(() => {
-          ta.selectionStart = ta.selectionEnd = start + 2;
-        });
+        if (e.shiftKey) {
+          const lineStart = cur.lastIndexOf("\n", s - 1) + 1;
+          const line = cur.slice(lineStart, s);
+          const outdent = line.match(/^ {1,2}/)?.[0] ?? "";
+          if (outdent) {
+            ta.setSelectionRange(lineStart, lineStart + outdent.length);
+            document.execCommand("delete");
+            ta.setSelectionRange(s - outdent.length, s - outdent.length);
+          }
+        } else {
+          insertText(ta, "  ");
+        }
+        return;
+      }
+
+      // Enter → smart indent: copy the current line's indentation and add
+      // one level when the line opens a block ({, (, [ or ends with :)
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const lineStart = cur.lastIndexOf("\n", s - 1) + 1;
+        const curLine = cur.slice(lineStart, s);
+        const indent = /^[ \t]*/.exec(curLine)?.[0] ?? "";
+        const trimmed = curLine.trimEnd();
+        const lastCh = trimmed.slice(-1);
+        const opens = /[{([]$/.test(lastCh) || /:$/.test(trimmed);
+        const closer = PAIRS[lastCh];
+        const after = cur.slice(end);
+
+        // cursor sits inside an empty block: split the closer onto its own line
+        if (closer && opens && after.trimStart().startsWith(closer)) {
+          const inner = indent + "  ";
+          insertText(ta, `\n${inner}\n${indent}`);
+          const caret = s + 1 + inner.length;
+          requestAnimationFrame(() => ta.setSelectionRange(caret, caret));
+          return;
+        }
+        const pad = opens ? "  " : "";
+        insertText(ta, `\n${indent}${pad}`);
+        return;
+      }
+
+      // opening pair → auto-close (wraps the selection if one exists)
+      const closerOf = PAIRS[e.key];
+      if (closerOf) {
+        const isQuote = e.key === '"' || e.key === "'" || e.key === "`";
+        const nextCh = cur[end] ?? "";
+        // don't auto-close a quote right after a word char (e.g. typing it's)
+        if (isQuote && s === end && /[A-Za-z0-9]/.test(cur[s - 1] ?? "")) return;
+        // don't auto-close a quote when the char after the caret continues a word
+        if (isQuote && s === end && /[A-Za-z0-9]/.test(nextCh)) return;
+        e.preventDefault();
+        const selected = cur.slice(s, end);
+        insertText(ta, e.key + selected + closerOf);
+        if (!selected) {
+          requestAnimationFrame(() => ta.setSelectionRange(s + 1, s + 1));
+        }
+        return;
+      }
+
+      // typed a closer that's already under the caret → just skip over it
+      if (CLOSERS.has(e.key) && s === end && cur[s] === e.key) {
+        e.preventDefault();
+        ta.setSelectionRange(s + 1, s + 1);
+        return;
+      }
+
+      // backspace inside an empty pair → delete both halves
+      if (e.key === "Backspace" && s === end && s > 0) {
+        const prev = cur[s - 1];
+        const next = cur[s];
+        if (next && PAIRS[prev] === next) {
+          e.preventDefault();
+          ta.setSelectionRange(s - 1, s + 1);
+          document.execCommand("delete");
+          return;
+        }
       }
     };
     ta.addEventListener("keydown", onKey);
     return () => ta.removeEventListener("keydown", onKey);
-  }, [code, onChange, onVisualize]);
+  }, [onChange, onVisualize, readOnly]);
 
   return (
     <div className="relative flex-1 min-h-0 flex rounded-lg border border-zinc-200 bg-white overflow-hidden font-mono text-[13px]">

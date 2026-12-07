@@ -1,0 +1,562 @@
+   851→    const det = detectLanguage(code);
+   852→    setLanguage(det.language);
+   853→    toast({
+   854→      title: `Looks like ${langLabel(det.language)}`,
+   855→      description: `${confidenceLabel(det.confidence)} confidence detection.`,
+   856→    });
+   857→  };
+   858→
+   859→  const handleNodeClick = (nodeId: string) => {
+   860→    setSelectedNodeId(nodeId);
+   861→    // jump to the first step that touches this node
+   862→    const idx = steps.findIndex((st) => {
+   863→      const mapped = st.nodeId === "__end__" && flow ? flow.mainEndId : st.nodeId;
+   864→      return mapped === nodeId;
+   865→    });
+   866→    if (idx >= 0) {
+   867→      stop();
+   868→      setStepIdx(idx);
+   869→    }
+   870→  };
+   871→
+   872→  // auto-scroll console output
+   873→  useEffect(() => {
+   874→    const el = outputRef.current;
+   875→    if (el) el.scrollTop = el.scrollHeight;
+   876→  }, [outputsSoFar.length]);
+   877→
+   878→  const atEnd = steps.length > 0 && stepIdx >= steps.length - 1;
+   879→
+   880→  return (
+   881→    <div className="min-h-screen flex flex-col bg-zinc-50">
+   882→      {/* header */}
+   883→      <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/70">
+   884→        <div className="mx-auto flex h-14 w-full max-w-[1680px] items-center gap-3 px-4">
+   885→          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
+   886→            <Workflow className="h-5 w-5" />
+   887→          </div>
+   888→          <div className="min-w-0">
+   889→            <h1 className="truncate text-base font-semibold text-zinc-900">Code Visualizer</h1>
+   890→            <p className="hidden truncate text-xs text-zinc-500 sm:block">
+   891→              Watch JavaScript, Python, C++, Java, Go, Ruby and SQL execute step by step — flowcharts for code, live tables for databases
+   892→            </p>
+   893→          </div>
+   894→          <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
+   895→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">←</kbd>
+   896→            <span className="hidden md:inline">/</span>
+   897→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">→</kbd>
+   898→            <span className="hidden md:inline">step</span>
+   899→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">space</kbd>
+   900→            <span className="hidden md:inline">play</span>
+   901→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">⌘↵</kbd>
+   902→            <span className="hidden md:inline">run</span>
+   903→            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">?</kbd>
+   904→            <span className="hidden md:inline">help</span>
+   905→            <Button
+   906→              variant="ghost"
+   907→              size="icon"
+   908→              className="h-8 w-8 text-zinc-500 hover:text-zinc-800"
+   909→              onClick={() => setShortcutsOpen(true)}
+   910→              aria-label="Show keyboard shortcuts"
+   911→              title="Keyboard shortcuts"
+   912→            >
+   913→              <HelpCircle className="h-4 w-4" />
+   914→            </Button>
+   915→          </div>
+   916→        </div>
+   917→      </header>
+   918→
+   919→      <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4">
+   920→        <div
+   921→          className={`grid grid-cols-1 gap-4 ${
+   922→            focusMode ? "" : "xl:grid-cols-[360px_minmax(0,1fr)_420px]"
+   923→          }`}
+   924→        >
+   925→          {/* ------------------------------ left: code ------------------------------ */}
+   926→          <Card
+   927→            className={
+   928→              focusMode
+   929→                ? "hidden"
+   930→                : "flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]"
+   931→            }
+   932→          >
+   933→            <CardHeader className="px-4 pt-4 pb-2">
+   934→              <div className="flex items-center gap-2">
+   935→                <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
+   936→                  <Code2 className="h-4 w-4 text-emerald-600" />
+   937→                  Your code
+   938→                </CardTitle>
+   939→                <div className="ml-auto flex items-center gap-0.5">
+   940→                  <Button
+   941→                    variant="ghost"
+   942→                    size="icon"
+   943→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+   944→                    onClick={copyCode}
+   945→                    disabled={!code.trim()}
+   946→                    aria-label="Copy code to clipboard"
+   947→                    title="Copy code to clipboard"
+   948→                  >
+   949→                    <ClipboardCopy className="h-3.5 w-3.5" />
+   950→                  </Button>
+   951→                  <Button
+   952→                    variant="ghost"
+   953→                    size="icon"
+   954→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+   955→                    onClick={downloadCode}
+   956→                    disabled={!code.trim()}
+   957→                    aria-label="Download code as a file"
+   958→                    title="Download code as a file"
+   959→                  >
+   960→                    <Download className="h-3.5 w-3.5" />
+   961→                  </Button>
+   962→                  <Button
+   963→                    variant="ghost"
+   964→                    size="icon"
+   965→                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+   966→                    onClick={clearEditor}
+   967→                    disabled={!code.trim()}
+   968→                    aria-label="Clear the editor"
+   969→                    title="Clear the editor"
+   970→                  >
+   971→                    <Eraser className="h-3.5 w-3.5" />
+   972→                  </Button>
+   973→                </div>
+   974→              </div>
+   975→              <div className="mt-2 grid grid-cols-2 gap-2">
+   976→                <Select value={language} onValueChange={changeLanguage}>
+   977→                  <SelectTrigger className="h-9 w-full" aria-label="Programming language">
+   978→                    <SelectValue />
+   979→                  </SelectTrigger>
+   980→                  <SelectContent>
+   981→                    <SelectItem value="javascript">JavaScript</SelectItem>
+   982→                    <SelectItem value="python">Python</SelectItem>
+   983→                    <SelectItem value="cpp">C++</SelectItem>
+   984→                    <SelectItem value="java">Java</SelectItem>
+   985→                    <SelectItem value="go">Go</SelectItem>
+   986→                    <SelectItem value="ruby">Ruby</SelectItem>
+   987→                    <SelectItem value="sql">SQL</SelectItem>
+   988→                  </SelectContent>
+   989→                </Select>
+   990→                <Select onValueChange={loadSample} key={language}>
+   991→                  <SelectTrigger className="h-9 w-full" aria-label="Load example program">
+   992→                    <SelectValue placeholder="Try an example..." />
+   993→                  </SelectTrigger>
+   994→                  <SelectContent>
+   995→                    {langSamples.map((s) => (
+   996→                      <SelectItem key={s.id} value={s.id}>
+   997→                        {s.name}
+   998→                      </SelectItem>
+   999→                    ))}
+  1000→                  </SelectContent>
+  1001→                </Select>
+  1002→                <Button
+  1003→                  variant="outline"
+  1004→                  size="sm"
+  1005→                  onClick={autoDetectLanguage}
+  1006→                  className="col-span-2 h-9 w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+  1007→                  aria-label="Auto-detect language from the code"
+  1008→                  title="Auto-detect the language of your code"
+  1009→                >
+  1010→                  <Wand2 className="mr-2 h-4 w-4" />
+  1011→                  Auto-detect language
+  1012→                </Button>
+  1013→              </div>
+  1014→            </CardHeader>
+  1015→            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+  1016→              <div className="flex min-h-[260px] flex-1 flex-col">
+  1017→                <CodeEditor
+  1018→                  code={code}
+  1019→                  onChange={setCode}
+  1020→                  placeholder={
+  1021→                    language === "sql"
+  1022→                      ? "CREATE TABLE users (…);\nINSERT INTO users VALUES (…);\nSELECT … FROM users;"
+  1023→                      : undefined
+  1024→                  }
+  1025→                  activeLine={activeLine}
+  1026→                  errorLine={parseErrorLine}
+  1027→                  breakpoints={breakpoints}
+  1028→                  onToggleBreakpoint={toggleBreakpoint}
+  1029→                  onVisualize={runVisualize}
+  1030→                />
+  1031→              </div>
+  1032→
+  1033→              {result?.parseError && (
+  1034→                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+  1035→                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+  1036→                  <span>
+  1037→                    <strong>Line {result.parseError.line}:</strong> {result.parseError.message}
+  1038→                  </span>
+  1039→                </div>
+  1040→              )}
+  1041→
+  1042→              {analyzeError && (
+  1043→                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-700">
+  1044→                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+  1045→                  <span>{analyzeError}</span>
+  1046→                </div>
+  1047→              )}
+  1048→
+  1049→              <Button
+  1050→                onClick={runVisualize}
+  1051→                disabled={analyzing}
+  1052→                className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
+  1053→                aria-label={runsLocally ? "Visualize code" : "Analyze code with AI"}
+  1054→              >
+  1055→                {analyzing ? (
+  1056→                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+  1057→                ) : (
+  1058→                  <Sparkles className="mr-2 h-4 w-4" />
+  1059→                )}
+  1060→                {analyzing
+  1061→                  ? runsLocally
+  1062→                    ? "Visualizing..."
+  1063→                    : "AI is simulating..."
+  1064→                  : runsLocally
+  1065→                    ? "Visualize"
+  1066→                    : "Visualize with AI"}
+  1067→              </Button>
+  1068→              <p className="text-center text-xs text-zinc-400">{LANG_HINTS[language]}</p>
+  1069→            </CardContent>
+  1070→          </Card>
+  1071→
+  1072→          {/* --------------------------- center: flowchart --------------------------- */}
+  1073→          <Card
+  1074→            className={`${focusMode ? "mx-auto w-full max-w-[1200px]" : ""} flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]`}
+  1075→          >
+  1076→            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2">
+  1077→              <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
+  1078→                <Workflow className="h-4 w-4 text-emerald-600" />
+  1079→                {isSql ? "Database visualizer" : "Execution flow"}
+  1080→              </CardTitle>
+  1081→              <div className="flex items-center gap-3">
+  1082→                {!isSql && (
+  1083→                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 2xl:flex">
+  1084→                  <span className="flex items-center gap-1">
+  1085→                    <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white" /> step
+  1086→                  </span>
+  1087→                  <span className="flex items-center gap-1">
+  1088→                    <span className="inline-block h-3 w-3 rotate-45 border border-amber-500 bg-amber-50" /> decision
+  1089→                  </span>
+  1090→                  <span className="flex items-center gap-1">
+  1091→                    <span className="inline-block h-3 w-4 -skew-x-12 rounded-sm border border-emerald-500 bg-emerald-50" /> output
+  1092→                  </span>
+  1093→                  <span className="flex items-center gap-1">
+  1094→                    <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
+  1095→                  </span>
+  1096→                  <span className="flex items-center gap-1">
+  1097→                    <span className="inline-block h-3 w-4 rounded-full bg-emerald-300" /> trail
+  1098→                  </span>
+  1099→                  <span className="flex items-center gap-1">
+  1100→                    <span className="inline-block rounded-full bg-slate-600 px-1.5 text-[9px] font-bold leading-4 text-slate-100">7</span> value
+  1101→                  </span>
+  1102→                </div>
+  1103→                )}
+  1104→                {isSql && (
+  1105→                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 2xl:flex">
+  1106→                  <span className="flex items-center gap-1">
+  1107→                    <span className="inline-block h-3 w-3 rounded-sm bg-emerald-200" /> added
+  1108→                  </span>
+  1109→                  <span className="flex items-center gap-1">
+  1110→                    <span className="inline-block h-3 w-3 rounded-sm bg-amber-200" /> updated
+  1111→                  </span>
+  1112→                  <span className="flex items-center gap-1">
+  1113→                    <span className="inline-block h-3 w-3 rounded-sm bg-rose-200" /> deleted
+  1114→                  </span>
+  1115→                </div>
+  1116→                )}
+  1117→                <div className="flex shrink-0 flex-wrap items-center gap-1 border-l border-zinc-200 pl-3">
+  1118→                  <Button
+  1119→                    variant="ghost"
+  1120→                    size="icon"
+  1121→                    className={`h-8 w-8 ${focusMode ? "text-emerald-600" : "text-zinc-500"} hover:text-emerald-700`}
+  1122→                    onClick={() => setFocusMode((v) => !v)}
+  1123→                    aria-pressed={focusMode}
+  1124→                    aria-label="Toggle focus mode"
+  1125→                    title="Focus mode (F) — hide the code editor and inspector to give the visualization the full width"
+  1126→                  >
+  1127→                    {focusMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+  1128→                  </Button>
+  1129→                  <button
+  1130→                    onClick={() => setSideTab("progress")}
+  1131→                    className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-emerald-700"
+  1132→                    aria-label="Open learning progress"
+  1133→                    title={`Learning progress — level ${levelForXp(learning.xp).level} (${levelForXp(learning.xp).title}), ${learning.streakDays}-day streak`}
+  1134→                  >
+  1135→                    <Flame
+  1136→                      className={`h-3.5 w-3.5 ${learning.streakDays > 0 ? "text-amber-500" : "text-zinc-400"}`}
+  1137→                      aria-hidden
+  1138→                    />
+  1139→                    <span className="font-mono">LVL {levelForXp(learning.xp).level}</span>
+  1140→                  </button>
+  1141→                  <Button
+  1142→                    variant="ghost"
+  1143→                    size="icon"
+  1144→                    className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+  1145→                    onClick={copyShareLink}
+  1146→                    aria-label="Copy share link"
+  1147→                    title="Copy a link that reopens this exact program"
+  1148→                  >
+  1149→                    <Share2 className="h-4 w-4" />
+  1150→                  </Button>
+  1151→                  <Button
+  1152→                    variant="ghost"
+  1153→                    size="icon"
+  1154→                    className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+  1155→                    onClick={exportReport}
+  1156→                    disabled={steps.length === 0}
+  1157→                    aria-label="Export execution report as Markdown"
+  1158→                    title="Export execution report (.md)"
+  1159→                  >
+  1160→                    <FileDown className="h-4 w-4" />
+  1161→                  </Button>
+  1162→                  {isSql && (
+  1163→                    <Button
+  1164→                      variant="ghost"
+  1165→                      size="icon"
+  1166→                      className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+  1167→                      onClick={() => setSchemaOpen(true)}
+  1168→                      aria-label="Open schema designer"
+  1169→                      title="Schema designer — generate sample data from CREATE TABLE DDL"
+  1170→                    >
+  1171→                      <Table2 className="h-4 w-4" />
+  1172→                    </Button>
+  1173→                  )}
+  1174→                  {isSql && sqlHistory.length > 0 && (
+  1175→                    <Popover>
+  1176→                      <PopoverTrigger asChild>
+  1177→                        <Button
+  1178→                          variant="ghost"
+  1179→                          size="icon"
+  1180→                          className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+  1181→                          aria-label="Query history"
+  1182→                          title="Query history — reload a previously run SQL script"
+  1183→                        >
+  1184→                          <Clock className="h-4 w-4" />
+  1185→                        </Button>
+  1186→                      </PopoverTrigger>
+  1187→                      <PopoverContent align="end" className="w-80 p-2">
+  1188→                        <div className="flex items-center gap-2 px-1 pb-1.5 text-xs font-semibold text-zinc-700">
+  1189→                          <Clock className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+  1190→                          Query history
+  1191→                          <span className="ml-auto text-[10px] font-normal text-zinc-400">
+  1192→                            last {sqlHistory.length} run{sqlHistory.length === 1 ? "" : "s"}
+  1193→                          </span>
+  1194→                        </div>
+  1195→                        <ul className="max-h-64 space-y-1 overflow-y-auto fc-scroll" aria-label="Previously run SQL scripts">
+  1196→                          {sqlHistory.map((s, i) => {
+  1197→                            const firstLine = s.split("\n").find((l) => l.trim())?.trim() ?? "(empty)";
+  1198→                            const lineCount = s.split("\n").filter((l) => l.trim()).length;
+  1199→                            return (
+  1200→                              <li key={i}>
+  1201→                                <button
+  1202→                                  onClick={() => {
+  1203→                                    setCode(s);
+  1204→                                    toast({ title: `Loaded from history`, description: "Script is in the editor — hit Visualize to run it." });
+  1205→                                  }}
+  1206→                                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-emerald-50"
+  1207→                                  aria-label={`Load history entry ${i + 1} into the editor`}
+  1208→                                  title={s}
+  1209→                                >
+  1210→                                  <span className="w-4 shrink-0 font-mono text-[10px] text-zinc-400">{i + 1}</span>
+  1211→                                  <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-700">{firstLine}</code>
+  1212→                                  <span className="shrink-0 text-[10px] text-zinc-400">
+  1213→                                    {lineCount} line{lineCount === 1 ? "" : "s"}
+  1214→                                  </span>
+  1215→                                </button>
+  1216→                              </li>
+  1217→                            );
+  1218→                          })}
+  1219→                        </ul>
+  1220→                      </PopoverContent>
+  1221→                    </Popover>
+  1222→                  )}
+  1223→                  <Popover>
+  1224→                    <PopoverTrigger asChild>
+  1225→                      <Button
+  1226→                        variant="ghost"
+  1227→                        size="icon"
+  1228→                        className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+  1229→                        aria-label="Execution insights"
+  1230→                        title="Execution insights"
+  1231→                      >
+  1232→                        <BarChart3 className="h-4 w-4" />
+  1233→                      </Button>
+  1234→                    </PopoverTrigger>
+  1235→                    <PopoverContent align="end" className="w-72">
+  1236→                      <div className="flex items-center gap-2 text-sm font-semibold text-zinc-700">
+  1237→                        <Layers className="h-4 w-4 text-emerald-600" />
+  1238→                        Execution insights
+  1239→                      </div>
+  1240→                      {steps.length === 0 ? (
+  1241→                        <p className="mt-2 text-sm text-zinc-400">
+  1242→                          Visualize a program to see step counts, output stats and the hottest lines.
+  1243→                        </p>
+  1244→                      ) : (
+  1245→                        <>
+  1246→                          {complexity.estimate && (
+  1247→                            <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+  1248→                              <div className="flex items-center gap-2">
+  1249→                                <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+  1250→                                <span className="font-mono text-sm font-bold text-emerald-800">{complexity.estimate}</span>
+  1251→                                <span className="text-[11px] font-medium text-emerald-700">estimated time</span>
+  1252→                              </div>
+  1253→                              <p className="mt-1 text-[11px] leading-snug text-emerald-800/80">{complexity.basis}.</p>
+  1254→                              {complexity.recursion && (
+  1255→                                <p className="mt-0.5 text-[11px] leading-snug text-emerald-800/80">
+  1256→                                  Recursion: {complexity.recursion}.
+  1257→                                </p>
+  1258→                              )}
+  1259→                            </div>
+  1260→                          )}
+  1261→                          <div className="mt-3 grid grid-cols-2 gap-2">
+  1262→                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+  1263→                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.total}</div>
+  1264→                              <div className="text-[11px] text-zinc-500">steps</div>
+  1265→                            </div>
+  1266→                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+  1267→                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.outputs}</div>
+  1268→                              <div className="text-[11px] text-zinc-500">output lines</div>
+  1269→                            </div>
+  1270→                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+  1271→                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.uniqueLines}</div>
+  1272→                              <div className="text-[11px] text-zinc-500">lines executed</div>
+  1273→                            </div>
+  1274→                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
+  1275→                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.calls}</div>
+  1276→                              <div className="text-[11px] text-zinc-500">function calls</div>
+  1277→                            </div>
+  1278→                          </div>
+  1279→                          {insights.hot.length > 0 && (
+  1280→                            <div className="mt-3">
+  1281→                              <p className="mb-1.5 text-xs font-medium text-zinc-500">Hottest lines</p>
+  1282→                              <ul className="space-y-1.5">
+  1283→                                {insights.hot.map(([line, hits]) => (
+  1284→                                  <li
+  1285→                                    key={line}
+  1286→                                    className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-emerald-50"
+  1287→                                    onClick={() => {
+  1288→                                      const idx = steps.findIndex((st) => st.line === line);
+  1289→                                      if (idx >= 0) {
+  1290→                                        stop();
+  1291→                                        setStepIdx(idx);
+  1292→                                      }
+  1293→                                    }}
+  1294→                                    title={`Jump to first step on line ${line}`}
+  1295→                                  >
+  1296→                                    <span className="w-10 shrink-0 font-mono text-zinc-500">L{line}</span>
+  1297→                                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+  1298→                                      <div
+  1299→                                        className="h-full rounded-full bg-emerald-500"
+  1300→                                        style={{ width: `${Math.max((hits / insights.maxHits) * 100, 6)}%` }}
+  1301→                                      />
+  1302→                                    </div>
+  1303→                                    <span className="w-8 shrink-0 text-right font-mono text-zinc-400">{hits}×</span>
+  1304→                                  </li>
+  1305→                                ))}
+  1306→                              </ul>
+  1307→                            </div>
+  1308→                          )}
+  1309→                        </>
+  1310→                      )}
+  1311→                    </PopoverContent>
+  1312→                  </Popover>
+  1313→                </div>
+  1314→              </div>
+  1315→            </CardHeader>
+  1316→            <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+  1317→              {analyzing ? (
+  1318→                <div
+  1319→                  className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-zinc-200 bg-white"
+  1320→                  aria-live="polite"
+  1321→                  aria-busy="true"
+  1322→                >
+  1323→                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+  1324→                    <Loader2 className="h-7 w-7 animate-spin" />
+  1325→                  </div>
+  1326→                  <p className="text-sm font-medium text-zinc-600">
+  1327→                    Analyzing your {langLabel(language)}…
+  1328→                  </p>
+  1329→                  <div className="w-full max-w-sm space-y-2.5" aria-hidden="true">
+  1330→                    <div className="h-3 w-3/4 animate-pulse rounded-full bg-zinc-200" />
+  1331→                    <div className="h-3 w-full animate-pulse rounded-full bg-zinc-100" />
+  1332→                    <div className="h-3 w-2/3 animate-pulse rounded-full bg-zinc-100" />
+  1333→                    <div className="h-3 w-1/2 animate-pulse rounded-full bg-zinc-200" />
+  1334→                  </div>
+  1335→                </div>
+  1336→              ) : (flow || isSql) && steps.length > 0 ? (
+  1337→                <>
+  1338→                  <div className="min-h-[420px] flex-1 overflow-hidden rounded-lg border border-zinc-200 bg-white xl:h-auto">
+  1339→                    {isSql && sqlRun ? (
+  1340→                      <SqlTablesView
+  1341→                        run={sqlRun}
+  1342→                        stepIdx={Math.min(stepIdx, steps.length - 1)}
+  1343→                        onJump={(i) => {
+  1344→                          stop();
+  1345→                          setStepIdx(i);
+  1346→                        }}
+  1347→                      />
+  1348→                    ) : flow ? (
+  1349→                      <FlowChartCanvas
+  1350→                        flow={flow}
+  1351→                        activeNodeId={activeNodeId}
+  1352→                        visitedIds={visitedIds}
+  1353→                        selectedNodeId={selectedNodeId}
+  1354→                        onSelect={handleNodeClick}
+  1355→                        visual={visual}
+  1356→                      />
+  1357→                    ) : null}
+  1358→                  </div>
+  1359→
+  1360→                  {/* current step strip */}
+  1361→                  <div
+  1362→                    className={`rounded-lg border px-3 py-2 text-sm ${
+  1363→                      currentStep?.error
+  1364→                        ? "border-rose-300 bg-rose-50 text-rose-700"
+  1365→                        : "border-emerald-200 bg-emerald-50 text-emerald-800"
+  1366→                    }`}
+  1367→                    role="status"
+  1368→                    aria-live="polite"
+  1369→                  >
+  1370→                    {currentStep?.error ? (
+  1371→                      <span className="font-medium">Runtime error: {currentStep.error}</span>
+  1372→                    ) : (
+  1373→                      <span className="flex items-center gap-2">
+  1374→                        <MousePointerClick className="h-4 w-4 shrink-0 text-emerald-600" />
+  1375→                        <code key={stepIdx} className="strip-in truncate font-mono font-medium">{currentStep?.desc ?? "Ready"}</code>
+  1376→                        {pausedByBreakpoint && !playing && (
+  1377→                          <span
+  1378→                            className="flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+  1379→                            role="status"
+  1380→                          >
+  1381→                            <CircleDot className="h-3 w-3" />
+  1382→                            breakpoint
+  1383→                          </span>
+  1384→                        )}
+  1385→                        {atEnd && !currentStep?.error && steps.length > 1 && !pausedByBreakpoint && (
+  1386→                          <span
+  1387→                            className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+  1388→                            role="status"
+  1389→                          >
+  1390→                            <Flag className="h-3 w-3" />
+  1391→                            finished
+  1392→                          </span>
+  1393→                        )}
+  1394→                        {currentStep && currentStep.line > 0 && (
+  1395→                          <span className="ml-auto shrink-0 text-xs text-emerald-600/70">line {currentStep.line}</span>
+  1396→                        )}
+  1397→                      </span>
+  1398→                    )}
+  1399→                  </div>
+  1400→
+  1401→                  {/* controls */}
+  1402→                  <div className="flex flex-wrap items-center gap-3">
+  1403→                    <div className="flex items-center gap-1">
+  1404→                      <Button
+  1405→                        variant="outline"
+  1406→                        size="icon"
+  1407→                        className="h-11 w-11"
+  1408→                        onClick={() => {
+  1409→                          stop();
+  1410→                          setStepIdx(0);
+
+[showing lines 851-1410 of 1959; use offset=1411 with limit to continue reading]

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { Minus, Plus, Scan } from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
 import { NodeBadge, VisualState } from "@/lib/visual-state";
 import { Button } from "@/components/ui/button";
@@ -276,6 +276,17 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
   }, [flow]);
   const totalWidth = useMemo(() => Math.max(680, ...flow.sections.map((s) => s.cols * COL_W)), [flow]);
 
+  // zoom level that fits the whole flowchart inside the visible container
+  const fitZoom = useCallback((): number => {
+    const el = containerRef.current;
+    if (!el) return 1;
+    const z = Math.min(
+      (el.clientWidth - 24) / totalWidth,
+      (el.clientHeight - 24) / totalHeight,
+    );
+    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+  }, [totalWidth, totalHeight]);
+
   // auto-scroll the container so the active node is centered
   useEffect(() => {
     if (!activeNodeId) return;
@@ -296,6 +307,11 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         className={`h-full w-full overflow-auto fc-scroll ${panning ? "cursor-grabbing select-none" : ""}`}
         role="region"
         aria-label="Execution flowchart"
+        onDoubleClick={(e) => {
+          // double-clicking the canvas background fits the whole chart
+          if ((e.target as Element).closest('[role="button"]')) return;
+          applyZoom(fitZoom());
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPan}
@@ -508,6 +524,16 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         role="toolbar"
         aria-label="Flowchart zoom controls"
       >
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700"
+          aria-label="Fit the whole flowchart in view"
+          title="Fit the whole flowchart in view (or double-click the canvas)"
+          onClick={() => applyZoom(fitZoom())}
+        >
+          <Scan className="h-4 w-4" />
+        </Button>
         <Button
           variant="ghost"
           size="icon"
