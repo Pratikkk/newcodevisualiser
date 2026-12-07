@@ -83,6 +83,7 @@ import {
   Gauge,
   Wand2,
   Table2,
+  GraduationCap,
   Flag,
   Clock,
   ClipboardCopy,
@@ -278,6 +279,20 @@ export default function Home() {
 
   // ------------------------- learning & engagement -------------------------
   const [sideTab, setSideTab] = useState("vars");
+  // attention dot on the Learn tab: shown until the user opens it once (SQL mode)
+  const [learnUnseen, setLearnUnseen] = useState(false);
+  useEffect(() => {
+    setLearnUnseen(
+      typeof window !== "undefined" &&
+        window.localStorage.getItem("cv_sqllearn_seen") !== "1"
+    );
+  }, []);
+  useEffect(() => {
+    if (sideTab === "sqllearn" && learnUnseen) {
+      setLearnUnseen(false);
+      window.localStorage.setItem("cv_sqllearn_seen", "1");
+    }
+  }, [sideTab, learnUnseen]);
   const [learning, setLearning] = useState<LearningState>(EMPTY_LEARNING);
   const learningRef = useRef(learning);
   learningRef.current = learning;
@@ -1315,6 +1330,19 @@ export default function Home() {
                   </Button>
                   {isSql && (
                     <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 shrink-0 gap-1.5 border-emerald-200 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                      onClick={() => setSideTab("sqllearn")}
+                      aria-label="Open the SQL Learn tab — challenges, cheat sheet and query explainer"
+                      title="SQL Learn — challenges, cheat sheet, query explainer"
+                    >
+                      <GraduationCap className="h-3.5 w-3.5" />
+                      Learn
+                    </Button>
+                  )}
+                  {isSql && (
+                    <Button
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
@@ -1828,8 +1856,18 @@ export default function Home() {
                   <TabsTrigger value="vars" className="shrink-0 px-2.5 text-[11px]" title="Variables">Vars</TabsTrigger>
                   <TabsTrigger value="console" className="shrink-0 px-2.5 text-[11px]" title="Console output">Output</TabsTrigger>
                   {isSql && (
-                    <TabsTrigger value="sqllearn" className="shrink-0 px-2.5 text-[11px]" title="SQL learning lab — challenges, cheat sheet, query explainer">
+                    <TabsTrigger
+                      value="sqllearn"
+                      className="relative shrink-0 px-2.5 text-[11px]"
+                      title="SQL learning lab — challenges, cheat sheet, query explainer"
+                    >
                       Learn
+                      {learnUnseen && (
+                        <span
+                          aria-hidden
+                          className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white"
+                        />
+                      )}
                     </TabsTrigger>
                   )}
                   <TabsTrigger value="memory" className="shrink-0 px-2.5 text-[11px]" title="Memory view">Memory</TabsTrigger>
