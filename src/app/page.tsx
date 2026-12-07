@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compileAndTrace, CompileResult } from "@/lib/interpreter";
 import { sqlToCompileResult, SqlRunResult } from "@/lib/sql-engine";
 import { aiTraceToResult } from "@/lib/ai-trace";
@@ -91,6 +91,12 @@ import {
   ChevronLeft,
   ChevronRight,
   WrapText,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  PanelTopClose,
+  PanelTopOpen,
 } from "lucide-react";
 import {
   Dialog,
@@ -142,6 +148,59 @@ const LANG_HINTS: Record<string, string> = {
   sql: "Runs in a mini in-browser database: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, DROP",
 };
 
+// collapsed-pane grid templates, keyed by `${left}${center}${right}` (1 = collapsed)
+const PANE_GRID: Record<string, string> = {
+  "000": "xl:grid-cols-[360px_minmax(0,1fr)_420px]",
+  "001": "xl:grid-cols-[360px_minmax(0,1fr)_44px]",
+  "010": "xl:grid-cols-[360px_44px_420px]",
+  "011": "xl:grid-cols-[360px_44px_44px]",
+  "100": "xl:grid-cols-[44px_minmax(0,1fr)_420px]",
+  "101": "xl:grid-cols-[44px_minmax(0,1fr)_44px]",
+  "110": "xl:grid-cols-[44px_44px_420px]",
+  "111": "xl:grid-cols-[44px_44px_44px]",
+};
+
+// slim collapsed pane: horizontal bar on mobile, full-height vertical rail on xl
+function PaneRail({
+  side,
+  label,
+  icon,
+  onExpand,
+}: {
+  side: "left" | "center" | "right";
+  label: string;
+  icon: ReactNode;
+  onExpand: () => void;
+}) {
+  const ExpandIcon =
+    side === "left" ? PanelLeftOpen : side === "right" ? PanelRightOpen : PanelTopOpen;
+  return (
+    <div className="flex flex-row items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm xl:h-[calc(100vh-8.5rem)] xl:flex-col xl:items-center xl:gap-3 xl:px-0 xl:py-3">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8 shrink-0 text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700"
+        onClick={onExpand}
+        aria-label={`Expand ${label} pane`}
+        title={`Expand ${label} pane`}
+      >
+        <ExpandIcon className="h-4 w-4" />
+      </Button>
+      <span className="shrink-0 text-zinc-400" aria-hidden>
+        {icon}
+      </span>
+      <button
+        onClick={onExpand}
+        className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 transition-colors hover:text-emerald-600 xl:rotate-180 xl:[writing-mode:vertical-rl]"
+        aria-label={`Expand ${label} pane`}
+        title={`Expand ${label} pane`}
+      >
+        {label}
+      </button>
+    </div>
+  );
+}
+
 const CODE_EXT: Record<string, string> = {
   javascript: "js",
   python: "py",
@@ -184,6 +243,34 @@ export default function Home() {
   const [focusMode, setFocusMode] = useState(false);
   const [wrapOutput, setWrapOutput] = useState(true);
   const [restored, setRestored] = useState(false);
+
+  // ------------------------- collapsible panes -------------------------
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [centerCollapsed, setCenterCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      const read = (k: string) => localStorage.getItem(k) === "1";
+      setLeftCollapsed(read("cv-pane-left"));
+      setCenterCollapsed(read("cv-pane-center"));
+      setRightCollapsed(read("cv-pane-right"));
+    } catch {}
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem("cv-pane-left", leftCollapsed ? "1" : "0");
+    } catch {}
+  }, [leftCollapsed]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("cv-pane-center", centerCollapsed ? "1" : "0");
+    } catch {}
+  }, [centerCollapsed]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("cv-pane-right", rightCollapsed ? "1" : "0");
+    } catch {}
+  }, [rightCollapsed]);
   const outputRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
@@ -900,6 +987,8 @@ export default function Home() {
   }, [outputsSoFar.length]);
 
   const atEnd = steps.length > 0 && stepIdx >= steps.length - 1;
+  const paneKey = `${leftCollapsed ? "1" : "0"}${centerCollapsed ? "1" : "0"}${rightCollapsed ? "1" : "0"}`;
+  const paneGridClass = focusMode ? "" : PANE_GRID[paneKey];
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50">
@@ -941,12 +1030,16 @@ export default function Home() {
       </header>
 
       <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-4">
-        <div
-          className={`grid grid-cols-1 gap-4 ${
-            focusMode ? "" : "xl:grid-cols-[360px_minmax(0,1fr)_420px]"
-          }`}
-        >
+        <div className={`grid grid-cols-1 gap-4 ${paneGridClass}`}>
           {/* ------------------------------ left: code ------------------------------ */}
+          {leftCollapsed && !focusMode ? (
+            <PaneRail
+              side="left"
+              label="Code"
+              icon={<Code2 className="h-4 w-4" />}
+              onExpand={() => setLeftCollapsed(false)}
+            />
+          ) : (
           <Card
             className={
               focusMode
@@ -993,6 +1086,16 @@ export default function Home() {
                     title="Clear the editor"
                   >
                     <Eraser className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    onClick={() => setLeftCollapsed(true)}
+                    aria-label="Collapse the code pane"
+                    title="Collapse code pane"
+                  >
+                    <PanelLeftClose className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </div>
@@ -1092,8 +1195,17 @@ export default function Home() {
               <p className="text-center text-xs text-zinc-400">{LANG_HINTS[language]}</p>
             </CardContent>
           </Card>
+          )}
 
           {/* --------------------------- center: flowchart --------------------------- */}
+          {!focusMode && centerCollapsed ? (
+            <PaneRail
+              side="center"
+              label="Visualize"
+              icon={<Workflow className="h-4 w-4" />}
+              onExpand={() => setCenterCollapsed(false)}
+            />
+          ) : (
           <Card
             className={`${focusMode ? "mx-auto w-full max-w-[1200px]" : ""} flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]`}
           >
@@ -1139,6 +1251,18 @@ export default function Home() {
                 </div>
                 )}
                 <div className="flex shrink-0 flex-wrap items-center gap-1 border-l border-zinc-200 pl-3">
+                  {!focusMode && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                      onClick={() => setCenterCollapsed(true)}
+                      aria-label="Collapse the visualization pane"
+                      title="Collapse visualization pane"
+                    >
+                      <PanelTopClose className="h-4 w-4" />
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1673,8 +1797,17 @@ export default function Home() {
               )}
             </CardContent>
           </Card>
+          )}
 
           {/* ---------------------------- right: inspector ---------------------------- */}
+          {rightCollapsed && !focusMode ? (
+            <PaneRail
+              side="right"
+              label="Inspector"
+              icon={<Layers className="h-4 w-4" />}
+              onExpand={() => setRightCollapsed(false)}
+            />
+          ) : (
           <Card
             className={
               focusMode
@@ -1684,7 +1817,8 @@ export default function Home() {
           >
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs value={sideTab} onValueChange={setSideTab} className="flex min-h-0 flex-1 flex-col gap-3">
-                <TabsList className="flex h-9 w-full items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-9 sm:overflow-visible">
+                <div className="flex items-center gap-1.5">
+                <TabsList className="flex h-9 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-9 sm:overflow-visible">
                   <TabsTrigger value="vars" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
                   <TabsTrigger value="console" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
                   <TabsTrigger value="memory" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
@@ -1695,6 +1829,17 @@ export default function Home() {
                   <TabsTrigger value="ai" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
                   <TabsTrigger value="progress" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Learning progress">Progress</TabsTrigger>
                 </TabsList>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 shrink-0 text-zinc-500 hover:text-emerald-700"
+                    onClick={() => setRightCollapsed(true)}
+                    aria-label="Collapse the inspector pane"
+                    title="Collapse inspector pane"
+                  >
+                    <PanelRightClose className="h-4 w-4" />
+                  </Button>
+                </div>
 
                 <TabsContent value="vars" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <div className="max-h-[300px] min-h-[200px] w-full overflow-y-auto rounded-lg border border-zinc-200 xl:max-h-none xl:h-full fc-scroll">
@@ -1926,6 +2071,7 @@ export default function Home() {
               </Tabs>
             </CardContent>
           </Card>
+          )}
         </div>
       </main>
 
