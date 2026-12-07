@@ -9,17 +9,23 @@
 // Supported (case-insensitive):
 //   CREATE TABLE [IF NOT EXISTS] name (col TYPE [PRIMARY KEY] [NOT NULL], ...)
 //   INSERT INTO name [(cols)] VALUES (...), (...)
-//   SELECT cols|aggregates FROM name [WHERE ...] [ORDER BY col [ASC|DESC]] [LIMIT n]
+//   SELECT [DISTINCT] cols|aggregates FROM name [WHERE ...] [GROUP BY cols]
+//     [HAVING <agg predicate>] [ORDER BY col [ASC|DESC]] [LIMIT n]
 //   UPDATE name SET col = val, ... [WHERE ...]
 //   DELETE FROM name [WHERE ...]
 //   DROP TABLE [IF EXISTS] name
 // WHERE expressions: =, !=, <>, <, <=, >, >=, AND, OR, NOT, parentheses,
 //   IN (...), IS [NOT] NULL, [NOT] LIKE '%pat', literals, column refs, NULL.
-// SELECT aggregates: COUNT(*), COUNT(col), SUM, AVG, MIN, MAX.
-// SELECT ... FROM a [INNER|LEFT [OUTER]] JOIN b ON <condition> [WHERE ...]
-//   [ORDER BY ...] [LIMIT n] — records a join-flow breakdown for the UI.
+// SELECT aggregates: COUNT(*), COUNT(col), SUM, AVG, MIN, MAX — usable with
+//   GROUP BY; non-grouped plain columns raise a teaching error. HAVING may
+//   reference aggregates (e.g. HAVING COUNT(*) > 2) and group columns.
+// SELECT ... FROM a [INNER|LEFT [OUTER]|RIGHT [OUTER]] JOIN b ON <condition>
+//   [WHERE ...] [GROUP BY ...] [HAVING ...] [ORDER BY ...] [LIMIT n] — records
+//   a join-flow breakdown for the UI.
 // CREATE TABLE columns may carry [PRIMARY KEY] [NOT NULL] [UNIQUE] [DEFAULT v]
 //   and [REFERENCES other [(col)]] — the schema (PK/FK) is surfaced to the UI.
+//   PRIMARY KEY and UNIQUE constraints are enforced on INSERT with teaching
+//   error messages so learners see constraint violations happen live.
 // ---------------------------------------------------------------------------
 
 import { CompileResult, ExecStep } from "@/lib/interpreter";
@@ -34,6 +40,8 @@ export interface SqlTable {
   rows: SqlValue[][];
   /** columns tagged PRIMARY KEY in the DDL */
   pk?: string[];
+  /** columns tagged UNIQUE in the DDL (enforced on INSERT) */
+  uniques?: string[];
   /** foreign keys declared with REFERENCES in the DDL */
   fks?: SqlForeignKey[];
 }
@@ -73,7 +81,7 @@ export type SqlKind = "create" | "insert" | "select" | "update" | "delete" | "dr
 
 /** Row-matching breakdown for a SELECT that used a JOIN. */
 export interface SqlJoinInfo {
-  type: "inner" | "left";
+  type: "inner" | "left" | "right";
   leftTable: string;
   rightTable: string;
   /** raw ON condition text */
@@ -90,6 +98,8 @@ export interface SqlJoinInfo {
   nullPadded: number;
   /** match count per left row (aligned with the left table row order) */
   leftMatchCounts: number[];
+  /** match count per right row — present for RIGHT JOINs */
+  rightMatchCounts?: number[];
 }
 
 export interface SqlStep {
@@ -137,6 +147,7 @@ const KEYWORDS = new Set([
   "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "CREATE", "TABLE", "UPDATE",
   "SET", "DELETE", "DROP", "AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "ORDER",
   "BY", "ASC", "DESC", "LIMIT", "PRIMARY", "KEY", "IF", "EXISTS", "INT", "TEXT",
+  "DISTINCT", "GROUP", "HAVING",
   "REAL", "INTEGER", "VARCHAR", "BOOLEAN", "TRUE", "FALSE", "AS",
   // joins
   "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "ON", "CROSS",
@@ -281,7 +292,13 @@ class Parser {
 
 // --------------------------- WHERE expressions ------------------------------
 
-type Operand = { col?: string; val?: SqlValue; bool?: boolean };
+type Operand = {
+  col?: string;
+  val?: SqlValue;
+  bool?: boolean;
+  /** aggregate expression, e.g. COUNT(*) — allowed in HAVING */
+  agg?: { fn: string; arg: string };
+};
 type Cmp = {
   type: "cmp" | "isnull" | "in" | "like";
   left: Operand;
@@ -307,6 +324,14 @@ function parseOperand(p: Parser): Operand {
   if (t.t === "word") {
     const up = t.v.toUpperCase();
     p.next();
+    // aggregate function call, e.g. COUNT(*) or SUM(price) — allowed in HAVING
+    if (p.isPunc("(") && AGG_FUNCS.has(up)) {
+      p.next();
+      let arg = "*";
+      if (!p.eatPunc("*")) arg = parseColumnName(p);
+      p.expectPunc(")");
+      return { agg: { fn: up, arg } };
+    }
     if (up === "NULL") return { val: null };
     if (up === "TRUE") return { bool: true };
     if (up === "FALSE") return { bool: false };
@@ -410,7 +435,23 @@ function resolveOperand(
   columns: string[],
   row: SqlValue[],
   resolver?: (n: string) => number,
+  aggEval?: (fn: string, arg: string) => SqlValue,
 ): SqlValue | boolean {
+  if (op.agg) {
+    // when a group's raw rows are available (HAVING), compute the aggregate
+    // directly; otherwise fall back to the SELECT-list alias column
+    if (aggEval) return aggEval(op.agg.fn, op.agg.arg);
+    const alias = `${op.agg.fn.toLowerCase()}(${op.agg.arg})`;
+    const idx = resolver
+      ? resolver(alias)
+      : columns.findIndex((c) => c.toLowerCase() === alias.toLowerCase());
+    if (idx < 0) {
+      throw new SqlError(
+        `Unknown aggregate "${op.agg.fn}(${op.agg.arg})" — it must appear in the SELECT list (e.g. SELECT ${op.agg.fn}(${op.agg.arg}) ...)`,
+      );
+    }
+    return row[idx] ?? null;
+  }
   if (op.col !== undefined) {
     const idx = resolver
       ? resolver(op.col)
@@ -420,6 +461,12 @@ function resolveOperand(
   }
   if (op.bool !== undefined) return op.bool;
   return op.val ?? null;
+}
+
+/** Case-insensitive column-name key, ignoring any table qualifier. */
+function colKey(c: string): string {
+  const bare = c.includes(".") ? c.slice(c.indexOf(".") + 1) : c;
+  return bare.toLowerCase();
 }
 
 /** Column lookup that supports qualified "table.col" names via an optional resolver. */
@@ -447,12 +494,18 @@ function numbersEq(a: SqlValue, b: SqlValue): boolean {
   return String(a) === String(b);
 }
 
-function evalPred(pred: Pred, columns: string[], row: SqlValue[], resolver?: (n: string) => number): boolean {
-  if (pred.type === "and") return pred.parts.every((q) => evalPred(q, columns, row, resolver));
-  if (pred.type === "or") return pred.parts.some((q) => evalPred(q, columns, row, resolver));
-  if (pred.type === "not") return !evalPred(pred.parts[0], columns, row, resolver);
+function evalPred(
+  pred: Pred,
+  columns: string[],
+  row: SqlValue[],
+  resolver?: (n: string) => number,
+  aggEval?: (fn: string, arg: string) => SqlValue,
+): boolean {
+  if (pred.type === "and") return pred.parts.every((q) => evalPred(q, columns, row, resolver, aggEval));
+  if (pred.type === "or") return pred.parts.some((q) => evalPred(q, columns, row, resolver, aggEval));
+  if (pred.type === "not") return !evalPred(pred.parts[0], columns, row, resolver, aggEval);
 
-  const left = resolveOperand(pred.left, columns, row, resolver);
+  const left = resolveOperand(pred.left, columns, row, resolver, aggEval);
   switch (pred.type) {
     case "isnull": {
       const isNull = left === null;
@@ -473,7 +526,7 @@ function evalPred(pred: Pred, columns: string[], row: SqlValue[], resolver?: (n:
     }
     case "cmp": {
       if (pred.op === "truthy") return left !== null && left !== false && left !== 0;
-      const right = resolveOperand(pred.right!, columns, row, resolver);
+      const right = resolveOperand(pred.right!, columns, row, resolver, aggEval);
       if (left === null || right === null) return false; // SQL NULL semantics
       switch (pred.op) {
         case "=":
@@ -578,6 +631,7 @@ function snapshot(db: SqlTable[]): SqlTable[] {
     types: t.types ? [...t.types] : undefined,
     rows: t.rows.map((r) => [...r]),
     pk: t.pk ? [...t.pk] : undefined,
+    uniques: t.uniques ? [...t.uniques] : undefined,
     fks: t.fks ? t.fks.map((f) => ({ ...f })) : undefined,
   }));
 }
@@ -620,6 +674,7 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
   const columns: string[] = [];
   const types: string[] = [];
   const pk: string[] = [];
+  const uniques: string[] = [];
   const fks: SqlForeignKey[] = [];
 
   // skip a balanced "(...)" group, e.g. VARCHAR(50) or DECIMAL(10,2)
@@ -698,14 +753,16 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
     }
     skipParens();
     let isPk = false;
+    let isUnique = false;
     while (p.eatKw("PRIMARY")) {
       p.expectKw("KEY");
       isPk = true;
     }
     while (p.eatKw("NOT")) p.expectKw("NULL");
     while (p.eatKw("UNIQUE")) {
-      /* accepted, ignored */
+      isUnique = true;
     }
+    if (isUnique && !isPk) uniques.push(col);
     if (p.isKw("CHECK")) {
       p.next();
       skipParens();
@@ -739,6 +796,7 @@ function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): Sql
   }
   const created: SqlTable = { name, columns, types, rows: [] };
   if (pk.length) created.pk = pk;
+  if (uniques.length) created.uniques = uniques;
   if (fks.length) created.fks = fks;
   db.push(created);
   return {
@@ -770,6 +828,7 @@ function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): Sql
     p.expectPunc(")");
   }
   p.expectKw("VALUES");
+  const fmtLit = (v: SqlValue) => (typeof v === "string" ? `'${v}'` : v === null ? "NULL" : String(v));
   const inserted: number[] = [];
   for (;;) {
     p.expectPunc("(");
@@ -799,6 +858,34 @@ function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): Sql
         throw new SqlError(`${vals.length} values do not match ${table.columns.length} columns of ${name}`);
       }
       for (let k = 0; k < vals.length; k++) target[k] = vals[k];
+    }
+    // PRIMARY KEY constraint: reject duplicate keys (NULL keys are skipped)
+    if (table.pk?.length) {
+      const pkIdxs = table.pk.map((pc) =>
+        table.columns.findIndex((c) => c.toLowerCase() === pc.toLowerCase()),
+      );
+      const keyDesc = pkIdxs.map((ci, k) => `${table.pk![k]} = ${fmtLit(target[ci])}`).join(", ");
+      if (target[pkIdxs[0]] !== null) {
+        const dup = table.rows.find((r) =>
+          pkIdxs.every((ci) => target[ci] !== null && r[ci] !== null && numbersEq(r[ci], target[ci])),
+        );
+        if (dup) {
+          throw new SqlError(
+            `PRIMARY KEY constraint violated — a row with ${keyDesc} already exists in ${name}`,
+          );
+        }
+      }
+    }
+    // UNIQUE constraints: reject duplicate values in any UNIQUE column
+    for (const uc of table.uniques ?? []) {
+      const ci = table.columns.findIndex((c) => c.toLowerCase() === uc.toLowerCase());
+      const val = target[ci];
+      if (val === null) continue;
+      if (table.rows.some((r) => r[ci] !== null && numbersEq(r[ci], val))) {
+        throw new SqlError(
+          `UNIQUE constraint violated — column ${name}.${uc} already contains ${fmtLit(val)}`,
+        );
+      }
     }
     table.rows.push(target);
     inserted.push(table.rows.length - 1);
@@ -834,6 +921,8 @@ interface SelectItem {
 }
 
 function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+  // [DISTINCT] flag
+  const distinct = p.eatKw("DISTINCT");
   // column spec
   const items: SelectItem[] = [];
   let star = false;
@@ -866,19 +955,22 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   const name = p.expectIdent();
   const table = findTable(db, name, p);
 
-  // optional JOIN: FROM a [INNER|LEFT [OUTER]] JOIN b ON <condition>
+  // optional JOIN: FROM a [INNER|LEFT [OUTER]|RIGHT [OUTER]] JOIN b ON <condition>
   let joinSpec: {
-    type: "inner" | "left";
+    type: "inner" | "left" | "right";
     name: string;
     table: SqlTable;
     pred: Pred;
     onText: string;
   } | null = null;
-  if (p.isKw("INNER") || p.isKw("LEFT") || p.isKw("JOIN")) {
-    let jtype: "inner" | "left" = "inner";
+  if (p.isKw("INNER") || p.isKw("LEFT") || p.isKw("RIGHT") || p.isKw("JOIN")) {
+    let jtype: "inner" | "left" | "right" = "inner";
     if (p.eatKw("LEFT")) {
       p.eatKw("OUTER");
       jtype = "left";
+    } else if (p.eatKw("RIGHT")) {
+      p.eatKw("OUTER");
+      jtype = "right";
     } else {
       p.eatKw("INNER");
     }
@@ -902,6 +994,17 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
 
   let pred: Pred | null = null;
   if (p.eatKw("WHERE")) pred = parseOr(p);
+
+  // GROUP BY col1, col2 — groups rows so aggregates apply per group
+  let groupBy: string[] | null = null;
+  if (p.eatKw("GROUP")) {
+    p.expectKw("BY");
+    groupBy = [parseColumnName(p)];
+    while (p.eatPunc(",")) groupBy.push(parseColumnName(p));
+  }
+  // HAVING <predicate> — filters groups; may reference aggregates
+  let having: Pred | null = null;
+  if (p.eatKw("HAVING")) having = parseOr(p);
 
   // ORDER BY col [ASC|DESC]
   let orderCol: string | null = null;
@@ -957,27 +1060,49 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     };
     const joinedRows: SqlValue[][] = [];
     const leftMatchCounts: number[] = [];
+    const rightMatchCounts: number[] = [];
     let matchedLeft = 0;
     let unmatchedLeft = 0;
     let nullPadded = 0;
-    for (const lrow of table.rows) {
-      let m = 0;
+    if (joinSpec.type === "right") {
+      // RIGHT JOIN keeps every right row; unmatched ones get NULL-padded lefts
       for (const rrow of joinSpec.table.rows) {
-        const row = [...lrow, ...rrow];
-        if (evalPred(joinSpec.pred, combined, row, resolver)) {
-          joinedRows.push(row);
-          m++;
+        let m = 0;
+        for (const lrow of table.rows) {
+          const row = [...lrow, ...rrow];
+          if (evalPred(joinSpec.pred, combined, row, resolver)) {
+            joinedRows.push(row);
+            m++;
+          }
         }
-      }
-      if (m > 0) matchedLeft++;
-      else {
-        unmatchedLeft++;
-        if (joinSpec.type === "left") {
-          joinedRows.push([...lrow, ...joinSpec.table.columns.map(() => null)]);
+        rightMatchCounts.push(m);
+        if (m > 0) matchedLeft++;
+        else {
+          unmatchedLeft++;
+          joinedRows.push([...table.columns.map(() => null), ...rrow]);
           nullPadded++;
         }
       }
-      leftMatchCounts.push(m);
+    } else {
+      for (const lrow of table.rows) {
+        let m = 0;
+        for (const rrow of joinSpec.table.rows) {
+          const row = [...lrow, ...rrow];
+          if (evalPred(joinSpec.pred, combined, row, resolver)) {
+            joinedRows.push(row);
+            m++;
+          }
+        }
+        if (m > 0) matchedLeft++;
+        else {
+          unmatchedLeft++;
+          if (joinSpec.type === "left") {
+            joinedRows.push([...lrow, ...joinSpec.table.columns.map(() => null)]);
+            nullPadded++;
+          }
+        }
+        leftMatchCounts.push(m);
+      }
     }
     vtable = { name: table.name, columns: combined, rows: joinedRows };
     joinInfo = {
@@ -992,6 +1117,7 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
       unmatchedLeft,
       nullPadded,
       leftMatchCounts,
+      ...(joinSpec.type === "right" ? { rightMatchCounts } : {}),
     };
   }
 
@@ -1005,32 +1131,151 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   let resultColumns: string[];
   let resultRows: SqlValue[][];
 
-  if (hasAgg) {
-    resultColumns = items.map((it) => it.alias ?? it.agg!);
-    resultRows = [
-      items.map((it) => {
-        const vals = matched.map((m) => {
-          if (it.aggArg === "*") return null;
-          const ci = colIndexOf(vtable.columns, it.aggArg!, resolver);
-          return m.row[ci] ?? null;
-        });
-        const nums = vals.filter((v): v is number => typeof v === "number");
-        switch (it.agg) {
-          case "COUNT":
-            return it.aggArg === "*" ? matched.length : vals.filter((v) => v !== null).length;
-          case "SUM":
-            return nums.length ? nums.reduce((a, b) => a + b, 0) : 0;
-          case "AVG":
-            return nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100 : null;
-          case "MIN":
-            return nums.length ? Math.min(...nums) : null;
-          case "MAX":
-            return nums.length ? Math.max(...nums) : null;
-          default:
-            return null;
+  /** Compute one aggregate over a group's rows. */
+  const computeAgg = (it: SelectItem, rows: SqlValue[][]): SqlValue => {
+    const vals = rows.map((r) => {
+      if (it.aggArg === "*") return null;
+      const ci = colIndexOf(vtable.columns, it.aggArg!, resolver);
+      return r[ci] ?? null;
+    });
+    const nums = vals.filter((v): v is number => typeof v === "number");
+    switch (it.agg) {
+      case "COUNT":
+        return it.aggArg === "*" ? rows.length : vals.filter((v) => v !== null).length;
+      case "SUM":
+        return nums.length ? nums.reduce((a, b) => a + b, 0) : 0;
+      case "AVG":
+        return nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100 : null;
+      case "MIN":
+        return nums.length ? Math.min(...nums) : null;
+      case "MAX":
+        return nums.length ? Math.max(...nums) : null;
+      default:
+        return null;
+    }
+  };
+
+  /** NULLs-last comparator for two cell values. */
+  const compareCells = (av: SqlValue, bv: SqlValue, desc: boolean): number => {
+    if (av === null) return 1;
+    if (bv === null) return -1;
+    const na = Number(av);
+    const nb = Number(bv);
+    const cmp =
+      !Number.isNaN(na) && !Number.isNaN(nb) ? na - nb : String(av).localeCompare(String(bv));
+    return desc ? -cmp : cmp;
+  };
+
+  /** Sort rows by a column index (NULLs last), honouring ASC/DESC. */
+  const sortRows = (rows: SqlValue[][], ci: number, desc: boolean) => {
+    rows.sort((a, b) => compareCells(a[ci] ?? null, b[ci] ?? null, desc));
+  };
+
+  /** Deduplicate rows (DISTINCT), keeping the first occurrence of each. */
+  const dedupeRows = (rows: SqlValue[][]): SqlValue[][] => {
+    const seen = new Set<string>();
+    return rows.filter((r) => {
+      const k = JSON.stringify(r);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  };
+
+  const grouped = !!groupBy || hasAgg;
+
+  // counters surfaced in the clause pipeline for the UI
+  let preHaving = matched.length; // rows/groups entering GROUP BY / AGGREGATE
+  let postHaving = matched.length; // groups after HAVING (before ORDER/LIMIT)
+  let preDistinct = matched.length; // rows entering DISTINCT
+  let afterDistinct = matched.length; // rows after DISTINCT
+
+  if (grouped) {
+    // Teaching rule: any plain column must be part of GROUP BY.
+    if (groupBy) {
+      const bad = items.find((it) => it.col && !groupBy.some((g) => colKey(g) === colKey(it.col!)));
+      if (bad) {
+        throw new SqlError(
+          `Column "${bad.col}" must appear in GROUP BY or be used in an aggregate function`,
+        );
+      }
+    } else if (items.some((it) => it.col)) {
+      const bad = items.find((it) => it.col)!;
+      throw new SqlError(
+        `Column "${bad.col}" must appear in GROUP BY or be used in an aggregate function`,
+      );
+    }
+
+    let outColumns: string[];
+    let outRows: SqlValue[][];
+    // group key values per output row (aligned by index) — lets HAVING look
+    // up the raw rows of the group it is evaluating
+    const rowKeys: (SqlValue[] | null)[] = [];
+    let bucketsLookup: ((keyVals: SqlValue[]) => SqlValue[][] | undefined) | null = null;
+
+    if (groupBy) {
+      // bucket the WHERE-filtered rows by the group key
+      const gIdxs = groupBy.map((c) => colIndexOf(vtable.columns, c, resolver));
+      const buckets = new Map<string, SqlValue[][]>();
+      const keyOrder: SqlValue[][] = [];
+      for (const m of matched) {
+        const keyVals = gIdxs.map((i) => m.row[i] ?? null);
+        const key = JSON.stringify(keyVals);
+        if (!buckets.has(key)) {
+          buckets.set(key, []);
+          keyOrder.push(keyVals);
         }
-      }),
-    ];
+        buckets.get(key)!.push(m.row);
+      }
+      bucketsLookup = (keyVals) => buckets.get(JSON.stringify(keyVals));
+      outColumns = items.map((it) => it.alias ?? (it.col ?? it.agg!));
+      outRows = keyOrder.map((keyVals) => {
+        rowKeys.push(keyVals);
+        const rows = buckets.get(JSON.stringify(keyVals))!;
+        return items.map((it) => {
+          if (it.col) {
+            // plain column: read its value from the group key
+            const gi = groupBy!.findIndex((g) => colKey(g) === colKey(it.col!));
+            return keyVals[gi] ?? null;
+          }
+          return computeAgg(it, rows);
+        });
+      });
+    } else {
+      // aggregates over the whole (filtered) table — one output row
+      outColumns = items.map((it) => it.alias ?? it.agg!);
+      outRows = [items.map((it) => computeAgg(it, matched.map((m) => m.row)))];
+      rowKeys.push(null);
+    }
+
+    preHaving = outRows.length;
+    if (having) {
+      // HAVING evaluates against the group output row; aggregates compute
+      // directly over the group's rows (works with or without an alias)
+      const aggItem = (fn: string, arg: string): SelectItem => ({ agg: fn, aggArg: arg });
+      outRows = outRows.filter((r, gi) =>
+        evalPred(having, outColumns, r, undefined, (fn, arg) => {
+          const rows = groupBy && rowKeys[gi]
+            ? bucketsLookup(rowKeys[gi]!) ?? []
+            : matched.map((m) => m.row);
+          return computeAgg(aggItem(fn, arg), rows);
+        }),
+      );
+    }
+    postHaving = outRows.length;
+
+    if (orderCol) {
+      const ci = outColumns.findIndex((c) => colKey(c) === colKey(orderCol));
+      if (ci < 0) throw new SqlError(`Unknown column "${orderCol}" in ORDER BY`);
+      sortRows(outRows, ci, orderDesc);
+    }
+    preDistinct = outRows.length;
+    if (distinct) outRows = dedupeRows(outRows);
+    afterDistinct = outRows.length;
+    if (limit !== null) outRows = outRows.slice(0, limit);
+
+    resultColumns = outColumns;
+    resultRows = outRows;
   } else {
     const colIdxs = star
       ? vtable.columns.map((_, i) => i)
@@ -1039,21 +1284,15 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
     // is not part of the projection (SELECT name ... ORDER BY id works)
     if (orderCol) {
       const ci = colIndexOf(vtable.columns, orderCol, resolver);
-      matched.sort((a, b) => {
-        const av = a.row[ci] ?? null;
-        const bv = b.row[ci] ?? null;
-        if (av === null) return 1;
-        if (bv === null) return -1;
-        const na = Number(av);
-        const nb = Number(bv);
-        const cmp =
-          !Number.isNaN(na) && !Number.isNaN(nb) ? na - nb : String(av).localeCompare(String(bv));
-        return orderDesc ? -cmp : cmp;
-      });
+      matched.sort((a, b) => compareCells(a.row[ci] ?? null, b.row[ci] ?? null, orderDesc));
     }
     resultColumns = star ? vtable.columns : items.map((it) => it.alias ?? it.col!);
-    resultRows = matched.map((m) => colIdxs.map((cidx) => m.row[cidx] ?? null));
-    if (limit !== null) resultRows = resultRows.slice(0, limit);
+    let projected = matched.map((m) => colIdxs.map((cidx) => m.row[cidx] ?? null));
+    preDistinct = projected.length;
+    if (distinct) projected = dedupeRows(projected);
+    afterDistinct = projected.length;
+    if (limit !== null) projected = projected.slice(0, limit);
+    resultRows = projected;
   }
 
   // clause-by-clause pipeline for the UI (how rows flow through the query)
@@ -1071,45 +1310,69 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
   if (pred) {
     pipeline.push({
       clause: "WHERE",
-      detail: clauseText(text, "WHERE", ["ORDER BY", "LIMIT"]) || "condition",
+      detail: clauseText(text, "WHERE", ["GROUP BY", "HAVING", "ORDER BY", "LIMIT"]) || "condition",
       rowsIn: vtable.rows.length,
       rowsOut: matched.length,
     });
   }
-  if (hasAgg) {
+  if (groupBy) {
+    pipeline.push({
+      clause: "GROUP",
+      detail: `by ${groupBy.join(", ")} → ${items.map((it) => it.alias ?? (it.col ?? it.agg!)).join(", ")}`,
+      rowsIn: matched.length,
+      rowsOut: preHaving,
+    });
+  } else if (hasAgg) {
     pipeline.push({
       clause: "AGGREGATE",
       detail: items.map((it) => it.alias ?? it.agg!).join(", "),
       rowsIn: matched.length,
+      rowsOut: postHaving,
+    });
+  }
+  if (having) {
+    pipeline.push({
+      clause: "HAVING",
+      detail: clauseText(text, "HAVING", ["ORDER BY", "LIMIT"]) || "condition",
+      rowsIn: preHaving,
+      rowsOut: postHaving,
+    });
+  }
+  if (orderCol) {
+    pipeline.push({
+      clause: "ORDER BY",
+      detail: `${orderCol} ${orderDesc ? "DESC" : "ASC"}`,
+      rowsIn: postHaving,
+      rowsOut: preDistinct,
+    });
+  }
+  if (limit !== null) {
+    pipeline.push({
+      clause: "LIMIT",
+      detail: String(limit),
+      rowsIn: afterDistinct,
       rowsOut: resultRows.length,
     });
-  } else {
-    if (orderCol) {
-      pipeline.push({
-        clause: "ORDER BY",
-        detail: `${orderCol} ${orderDesc ? "DESC" : "ASC"}`,
-        rowsIn: matched.length,
-        rowsOut: matched.length,
-      });
-    }
-    if (limit !== null) {
-      pipeline.push({
-        clause: "LIMIT",
-        detail: String(limit),
-        rowsIn: matched.length,
-        rowsOut: resultRows.length,
-      });
-    }
+  }
+  pipeline.push({
+    clause: "SELECT",
+    detail: star ? "*" : items.map((it) => it.alias ?? (it.col ?? it.agg!)).join(", "),
+    rowsIn: resultRows.length,
+    rowsOut: resultRows.length,
+  });
+  if (distinct) {
     pipeline.push({
-      clause: "SELECT",
-      detail: star ? "*" : items.map((it) => it.alias ?? it.col!).join(", "),
-      rowsIn: resultRows.length,
-      rowsOut: resultRows.length,
+      clause: "DISTINCT",
+      detail: "removed duplicate rows",
+      rowsIn: preDistinct,
+      rowsOut: afterDistinct,
     });
   }
 
   const joinNote = joinInfo
-    ? ` — joined ${joinInfo.rightTable} (${joinInfo.matchedLeft}/${joinInfo.leftRows} ${joinInfo.leftTable} rows matched)`
+    ? joinInfo.type === "right"
+      ? ` — right-joined ${joinInfo.leftTable} (${joinInfo.matchedLeft}/${joinInfo.rightRows} ${joinInfo.rightTable} rows matched)`
+      : ` — joined ${joinInfo.rightTable} (${joinInfo.matchedLeft}/${joinInfo.leftRows} ${joinInfo.leftTable} rows matched)`
     : "";
   const whereNote = pred ? " matching the WHERE condition" : "";
   return {

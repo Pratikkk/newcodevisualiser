@@ -941,4 +941,39 @@ SELECT AVG(price) AS average FROM books;
 
 SELECT MIN(price) AS cheapest, MAX(price) AS priciest FROM books;`,
   },
+  {
+    id: "sql-groupby",
+    name: "Grouping & having",
+    description: "GROUP BY, HAVING and DISTINCT — summarize rows into groups",
+    language: "sql",
+    code: `-- Group rows and filter the groups
+CREATE TABLE sales (
+  id INT PRIMARY KEY,
+  region TEXT,
+  product TEXT,
+  amount INT
+);
+
+INSERT INTO sales VALUES
+  (1, 'north', 'apples', 120),
+  (2, 'north', 'pears', 80),
+  (3, 'south', 'apples', 200),
+  (4, 'south', 'apples', 60),
+  (5, 'east', 'pears', 150),
+  (6, 'east', 'apples', 90);
+
+-- Total sales per region (one output row per group)
+SELECT region, SUM(amount) AS total FROM sales GROUP BY region;
+
+-- WHERE filters rows BEFORE grouping; HAVING filters the groups AFTER
+SELECT region, SUM(amount) AS total
+FROM sales GROUP BY region HAVING SUM(amount) > 250;
+
+-- Which region/product pairs actually exist? (duplicates removed)
+SELECT DISTINCT region, product FROM sales;
+
+-- Group + aggregate + sort + trim, all together
+SELECT region, COUNT(*) AS n, AVG(amount) AS avg_sale
+FROM sales GROUP BY region ORDER BY avg_sale DESC LIMIT 2;`,
+  },
 ];

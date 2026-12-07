@@ -13,6 +13,7 @@ export interface LearningStats {
   breakpoints: number;
   shares: number;
   dailyCompleted: string[]; // ISO dates on which the daily challenge was finished
+  sqlChallenges: string[]; // ids of completed SQL query challenges
 }
 
 export interface LearningState {
@@ -39,6 +40,7 @@ export const EMPTY_LEARNING: LearningState = {
     breakpoints: 0,
     shares: 0,
     dailyCompleted: [],
+    sqlChallenges: [],
   },
 };
 
@@ -53,7 +55,8 @@ export type XpEvent =
   | { type: "quiz"; correct: number; total: number }
   | { type: "breakpoint" }
   | { type: "share" }
-  | { type: "daily-challenge" };
+  | { type: "daily-challenge" }
+  | { type: "sql-challenge"; id: string };
 
 const STREAK_5_BONUS = 20;
 const QUIZ_PERFECT_BONUS = 15;
@@ -120,6 +123,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "hooked", title: "Hooked", description: "Come back 3 days in a row", icon: "calendar-check" },
   { id: "ten-programs", title: "Ten Programs", description: "Visualize 10 programs", icon: "layers" },
   { id: "challenge-accepted", title: "Challenge Accepted", description: "Complete a daily challenge", icon: "target" },
+  { id: "sql-sensei", title: "SQL Sensei", description: "Complete 3 SQL query challenges", icon: "medal" },
   { id: "dedicated", title: "Dedicated", description: "Reach 1000 XP", icon: "trophy" },
 ];
 
@@ -140,6 +144,7 @@ function evaluateAchievements(s: LearningState): string[] {
   check("hooked", s.streakDays >= 3);
   check("ten-programs", s.stats.visualizations >= 10);
   check("challenge-accepted", s.stats.dailyCompleted.length >= 1);
+  check("sql-sensei", (s.stats.sqlChallenges ?? []).length >= 3);
   check("dedicated", s.xp >= 1000);
   return unlocked;
 }
@@ -242,6 +247,14 @@ export function applyEvents(state: LearningState, events: XpEvent[]): AwardResul
         if (!s.stats.dailyCompleted.includes(today)) {
           s.stats.dailyCompleted.push(today);
           gained += 30;
+        }
+        break;
+      }
+      case "sql-challenge": {
+        s.stats.sqlChallenges ??= [];
+        if (!s.stats.sqlChallenges.includes(ev.id)) {
+          s.stats.sqlChallenges.push(ev.id);
+          gained += 25;
         }
         break;
       }

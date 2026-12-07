@@ -1,0 +1,1371 @@
+     1→// ---------------------------------------------------------------------------
+     2→// Mini SQL engine: a teaching-oriented, in-browser database simulator.
+     3→//
+     4→// Parses a SQL script, executes each statement against an in-memory set of
+     5→// tables, and records a full snapshot of the database after every statement
+     6→// plus a description of exactly what changed — so the UI can step through
+     7→// the script like a debugger and animate rows being added, updated, removed.
+     8→//
+     9→// Supported (case-insensitive):
+    10→//   CREATE TABLE [IF NOT EXISTS] name (col TYPE [PRIMARY KEY] [NOT NULL], ...)
+    11→//   INSERT INTO name [(cols)] VALUES (...), (...)
+    12→//   SELECT cols|aggregates FROM name [WHERE ...] [ORDER BY col [ASC|DESC]] [LIMIT n]
+    13→//   UPDATE name SET col = val, ... [WHERE ...]
+    14→//   DELETE FROM name [WHERE ...]
+    15→//   DROP TABLE [IF EXISTS] name
+    16→// WHERE expressions: =, !=, <>, <, <=, >, >=, AND, OR, NOT, parentheses,
+    17→//   IN (...), IS [NOT] NULL, [NOT] LIKE '%pat', literals, column refs, NULL.
+    18→// SELECT aggregates: COUNT(*), COUNT(col), SUM, AVG, MIN, MAX.
+    19→// SELECT ... FROM a [INNER|LEFT [OUTER]] JOIN b ON <condition> [WHERE ...]
+    20→//   [ORDER BY ...] [LIMIT n] — records a join-flow breakdown for the UI.
+    21→// CREATE TABLE columns may carry [PRIMARY KEY] [NOT NULL] [UNIQUE] [DEFAULT v]
+    22→//   and [REFERENCES other [(col)]] — the schema (PK/FK) is surfaced to the UI.
+    23→// ---------------------------------------------------------------------------
+    24→
+    25→import { CompileResult, ExecStep } from "@/lib/interpreter";
+    26→
+    27→export type SqlValue = string | number | null;
+    28→
+    29→export interface SqlTable {
+    30→  name: string;
+    31→  columns: string[];
+    32→  /** declared SQL type per column, if any (e.g. INT, TEXT) */
+    33→  types?: string[];
+    34→  rows: SqlValue[][];
+    35→  /** columns tagged PRIMARY KEY in the DDL */
+    36→  pk?: string[];
+    37→  /** foreign keys declared with REFERENCES in the DDL */
+    38→  fks?: SqlForeignKey[];
+    39→}
+    40→
+    41→export interface SqlForeignKey {
+    42→  col: string;
+    43→  refTable: string;
+    44→  refCol?: string;
+    45→}
+    46→
+    47→/** One clause-level stage of how a statement processed the rows. */
+    48→export interface SqlPipelineStage {
+    49→  /** SQL clause this stage represents, e.g. FROM / WHERE / ORDER BY / LIMIT */
+    50→  clause: string;
+    51→  /** short human detail for the stage (condition text, sort key, ...) */
+    52→  detail: string;
+    53→  rowsIn: number;
+    54→  rowsOut: number;
+    55→}
+    56→
+    57→/** What changed between the previous snapshot and this step's snapshot. */
+    58→export interface SqlChange {
+    59→  table: string;
+    60→  /** table was just created */
+    61→  newTable?: boolean;
+    62→  /** table was dropped (no longer present in the snapshot) */
+    63→  droppedTable?: boolean;
+    64→  /** indices of newly appended rows, relative to the current snapshot */
+    65→  added?: number[];
+    66→  /** indices of modified rows, relative to the current snapshot */
+    67→  updated?: number[];
+    68→  /** indices of deleted rows, relative to the PREVIOUS snapshot (ghost rows) */
+    69→  removed?: number[];
+    70→}
+    71→
+    72→export type SqlKind = "create" | "insert" | "select" | "update" | "delete" | "drop";
+    73→
+    74→/** Row-matching breakdown for a SELECT that used a JOIN. */
+    75→export interface SqlJoinInfo {
+    76→  type: "inner" | "left";
+    77→  leftTable: string;
+    78→  rightTable: string;
+    79→  /** raw ON condition text */
+    80→  on: string;
+    81→  leftRows: number;
+    82→  rightRows: number;
+    83→  /** combined rows emitted by the join (before WHERE) */
+    84→  pairs: number;
+    85→  /** left rows with at least one match */
+    86→  matchedLeft: number;
+    87→  /** left rows with no match */
+    88→  unmatchedLeft: number;
+    89→  /** NULL-padded rows added by a LEFT JOIN */
+    90→  nullPadded: number;
+    91→  /** match count per left row (aligned with the left table row order) */
+    92→  leftMatchCounts: number[];
+    93→}
+    94→
+    95→export interface SqlStep {
+    96→  /** 1-based line the statement starts on */
+    97→  line: number;
+    98→  sql: string;
+    99→  kind: SqlKind;
+   100→  desc: string;
+   101→  target?: string;
+   102→  /** rows inserted/updated/deleted */
+   103→  affected?: number;
+   104→  resultColumns?: string[];
+   105→  resultRows?: SqlValue[][];
+   106→  /** clause-by-clause breakdown of how many rows flowed through each stage */
+   107→  pipeline?: SqlPipelineStage[];
+   108→  /** present when the statement executed a JOIN */
+   109→  join?: SqlJoinInfo;
+   110→  /** full database snapshot AFTER this statement */
+   111→  db: SqlTable[];
+   112→  change?: SqlChange;
+   113→  error?: string;
+   114→}
+   115→
+   116→export interface SqlRunResult {
+   117→  steps: SqlStep[];
+   118→  /** fatal parse/runtime error that stopped the script */
+   119→  error?: { message: string; line: number };
+   120→}
+   121→
+   122→class SqlError extends Error {
+   123→  constructor(message: string) {
+   124→    super(message);
+   125→    this.name = "SqlError";
+   126→  }
+   127→}
+   128→
+   129→// ----------------------------- tokenizer -----------------------------------
+   130→
+   131→interface Tok {
+   132→  t: "word" | "num" | "str" | "punc" | "op";
+   133→  v: string;
+   134→}
+   135→
+   136→const KEYWORDS = new Set([
+   137→  "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "CREATE", "TABLE", "UPDATE",
+   138→  "SET", "DELETE", "DROP", "AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "ORDER",
+   139→  "BY", "ASC", "DESC", "LIMIT", "PRIMARY", "KEY", "IF", "EXISTS", "INT", "TEXT",
+   140→  "REAL", "INTEGER", "VARCHAR", "BOOLEAN", "TRUE", "FALSE", "AS",
+   141→  // joins
+   142→  "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "ON", "CROSS",
+   143→  // schema / constraints
+   144→  "REFERENCES", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT", "DEFAULT", "CASCADE",
+   145→  "AUTOINCREMENT", "AUTO_INCREMENT",
+   146→  // extra common types
+   147→  "DOUBLE", "FLOAT", "DECIMAL", "NUMERIC", "BIGINT", "SMALLINT", "CHAR", "SERIAL",
+   148→  "TIMESTAMP", "DATETIME", "DATE", "TIME", "JSON", "BLOB", "UUID",
+   149→]);
+   150→
+   151→function tokenize(s: string): Tok[] {
+   152→  const toks: Tok[] = [];
+   153→  let i = 0;
+   154→  while (i < s.length) {
+   155→    const c = s[i];
+   156→    if (/\s/.test(c)) {
+   157→      i++;
+   158→      continue;
+   159→    }
+   160→    if (c === "'" || c === '"') {
+   161→      // string literal (or quoted identifier) with doubled-quote escape
+   162→      const quote = c;
+   163→      let j = i + 1;
+   164→      let val = "";
+   165→      let closed = false;
+   166→      while (j < s.length) {
+   167→        if (s[j] === quote) {
+   168→          if (s[j + 1] === quote) {
+   169→            val += quote;
+   170→            j += 2;
+   171→          } else {
+   172→            closed = true;
+   173→            break;
+   174→          }
+   175→        } else {
+   176→          val += s[j];
+   177→          j++;
+   178→        }
+   179→      }
+   180→      if (!closed) throw new SqlError(`Unclosed quote starting at "${s.slice(i, i + 20)}..."`);
+   181→      toks.push({ t: c === "'" ? "str" : "word", v: val });
+   182→      i = j + 1;
+   183→      continue;
+   184→    }
+   185→    if (/[0-9]/.test(c) || (c === "." && /[0-9]/.test(s[i + 1] ?? ""))) {
+   186→      let j = i;
+   187→      while (j < s.length && /[0-9.]/.test(s[j])) j++;
+   188→      toks.push({ t: "num", v: s.slice(i, j) });
+   189→      i = j;
+   190→      continue;
+   191→    }
+   192→    if (/[A-Za-z_$]/.test(c)) {
+   193→      let j = i;
+   194→      while (j < s.length && /[A-Za-z0-9_$]/.test(s[j])) j++;
+   195→      toks.push({ t: "word", v: s.slice(i, j) });
+   196→      i = j;
+   197→      continue;
+   198→    }
+   199→    const two = s.slice(i, i + 2);
+   200→    if (two === "<=" || two === ">=" || two === "<>" || two === "!=" || two === "==") {
+   201→      toks.push({ t: "op", v: two === "==" ? "=" : two });
+   202→      i += 2;
+   203→      continue;
+   204→    }
+   205→    if (c === "=" || c === "<" || c === ">") {
+   206→      toks.push({ t: "op", v: c });
+   207→      i++;
+   208→      continue;
+   209→    }
+   210→    if (c === "(" || c === ")" || c === "," || c === "*" || c === ".") {
+   211→      toks.push({ t: "punc", v: c });
+   212→      i++;
+   213→      continue;
+   214→    }
+   215→    throw new SqlError(`Unexpected character "${c}"`);
+   216→  }
+   217→  return toks;
+   218→}
+   219→
+   220→// ----------------------------- parser --------------------------------------
+   221→
+   222→class Parser {
+   223→  toks: Tok[];
+   224→  pos = 0;
+   225→  constructor(toks: Tok[]) {
+   226→    this.toks = toks;
+   227→  }
+   228→  peek(): Tok | undefined {
+   229→    return this.toks[this.pos];
+   230→  }
+   231→  next(): Tok {
+   232→    const t = this.toks[this.pos++];
+   233→    if (!t) throw new SqlError("Unexpected end of statement");
+   234→    return t;
+   235→  }
+   236→  isKw(...kws: string[]): boolean {
+   237→    const t = this.peek();
+   238→    return !!t && t.t === "word" && KEYWORDS.has(t.v.toUpperCase()) && kws.includes(t.v.toUpperCase());
+   239→  }
+   240→  eatKw(kw: string): boolean {
+   241→    if (this.isKw(kw)) {
+   242→      this.pos++;
+   243→      return true;
+   244→    }
+   245→    return false;
+   246→  }
+   247→  expectKw(kw: string) {
+   248→    if (!this.eatKw(kw)) {
+   249→      const t = this.peek();
+   250→      throw new SqlError(`Expected ${kw} but found ${t ? `"${t.v}"` : "end of statement"}`);
+   251→    }
+   252→  }
+   253→  isPunc(p: string): boolean {
+   254→    const t = this.peek();
+   255→    return !!t && t.t === "punc" && t.v === p;
+   256→  }
+   257→  eatPunc(p: string): boolean {
+   258→    if (this.isPunc(p)) {
+   259→      this.pos++;
+   260→      return true;
+   261→    }
+   262→    return false;
+   263→  }
+   264→  expectPunc(p: string) {
+   265→    if (!this.eatPunc(p)) {
+   266→      const t = this.peek();
+   267→      throw new SqlError(`Expected "${p}" but found ${t ? `"${t.v}"` : "end of statement"}`);
+   268→    }
+   269→  }
+   270→  expectIdent(): string {
+   271→    const t = this.peek();
+   272→    if (!t || t.t !== "word") throw new SqlError(`Expected a name, found ${t ? `"${t.v}"` : "end of statement"}`);
+   273→    this.pos++;
+   274→    return t.v;
+   275→  }
+   276→  expectEnd() {
+   277→    const t = this.peek();
+   278→    if (t) throw new SqlError(`Unexpected token "${t.v}" after the statement`);
+   279→  }
+   280→}
+   281→
+   282→// --------------------------- WHERE expressions ------------------------------
+   283→
+   284→type Operand = { col?: string; val?: SqlValue; bool?: boolean };
+   285→type Cmp = {
+   286→  type: "cmp" | "isnull" | "in" | "like";
+   287→  left: Operand;
+   288→  op?: string;
+   289→  right?: Operand;
+   290→  negated?: boolean;
+   291→  list?: SqlValue[];
+   292→  pattern?: string;
+   293→};
+   294→type Pred = { type: "and" | "or" | "not"; parts: Pred[] } | Cmp;
+   295→
+   296→function parseOperand(p: Parser): Operand {
+   297→  const t = p.peek();
+   298→  if (!t) throw new SqlError("Expected a value in the condition");
+   299→  if (t.t === "num") {
+   300→    p.next();
+   301→    return { val: Number(t.v) };
+   302→  }
+   303→  if (t.t === "str") {
+   304→    p.next();
+   305→    return { val: t.v };
+   306→  }
+   307→  if (t.t === "word") {
+   308→    const up = t.v.toUpperCase();
+   309→    p.next();
+   310→    if (up === "NULL") return { val: null };
+   311→    if (up === "TRUE") return { bool: true };
+   312→    if (up === "FALSE") return { bool: false };
+   313→    // qualified column reference like users.id
+   314→    if (p.isPunc(".")) {
+   315→      p.next();
+   316→      const part = p.next();
+   317→      if (part.t !== "word") throw new SqlError(`Expected a column name after "."`);
+   318→      return { col: `${t.v}.${part.v}` };
+   319→    }
+   320→    // treat any other word as a column reference
+   321→    return { col: t.v };
+   322→  }
+   323→  throw new SqlError(`Unexpected token "${t.v}" in the condition`);
+   324→}
+   325→
+   326→function parsePredicate(p: Parser): Pred {
+   327→  if (p.isKw("NOT")) {
+   328→    p.next();
+   329→    return { type: "not", parts: [parsePredicate(p)] };
+   330→  }
+   331→  if (p.isPunc("(")) {
+   332→    p.next();
+   333→    const inner = parseOr(p);
+   334→    p.expectPunc(")");
+   335→    return inner;
+   336→  }
+   337→  const left = parseOperand(p);
+   338→  // IS [NOT] NULL
+   339→  if (p.isKw("IS")) {
+   340→    p.next();
+   341→    const negated = p.eatKw("NOT");
+   342→    p.expectKw("NULL");
+   343→    return { type: "isnull", left, negated };
+   344→  }
+   345→  // [NOT] IN (list)
+   346→  if (p.isKw("IN") || p.isKw("NOT")) {
+   347→    // careful: bare NOT handled above; here it must be followed by IN/LIKE
+   348→    const save = p.pos;
+   349→    const negated = p.eatKw("NOT");
+   350→    if (p.isKw("IN")) {
+   351→      p.next();
+   352→      p.expectPunc("(");
+   353→      const list: SqlValue[] = [];
+   354→      for (;;) {
+   355→        const v = parseOperand(p);
+   356→        list.push(v.col !== undefined ? null : (v.val ?? null));
+   357→        if (v.col !== undefined) throw new SqlError("IN (...) supports literal values only");
+   358→        if (!p.eatPunc(",")) break;
+   359→      }
+   360→      p.expectPunc(")");
+   361→      return { type: "in", left, negated, list };
+   362→    }
+   363→    if (negated && p.isKw("LIKE")) {
+   364→      p.next();
+   365→      const pat = p.next();
+   366→      if (pat.t !== "str") throw new SqlError("LIKE needs a pattern string like '%abc%'");
+   367→      return { type: "like", left, negated, pattern: pat.v };
+   368→    }
+   369→    p.pos = save;
+   370→  }
+   371→  if (p.isKw("LIKE")) {
+   372→    p.next();
+   373→    const pat = p.next();
+   374→    if (pat.t !== "str") throw new SqlError("LIKE needs a pattern string like '%abc%'");
+   375→    return { type: "like", left, pattern: pat.v };
+   376→  }
+   377→  // comparison operator
+   378→  const t = p.peek();
+   379→  if (t && t.t === "op") {
+   380→    p.next();
+   381→    const right = parseOperand(p);
+   382→    return { type: "cmp", left, op: t.v, right };
+   383→  }
+   384→  // bare operand: truthiness (non-null / true)
+   385→  return { type: "cmp", left, op: "truthy" };
+   386→}
+   387→
+   388→function parseAnd(p: Parser): Pred {
+   389→  const parts = [parsePredicate(p)];
+   390→  while (p.isKw("AND")) {
+   391→    p.next();
+   392→    parts.push(parsePredicate(p));
+   393→  }
+   394→  return parts.length === 1 ? parts[0] : { type: "and", parts };
+   395→}
+   396→
+   397→function parseOr(p: Parser): Pred {
+   398→  const parts = [parseAnd(p)];
+   399→  while (p.isKw("OR")) {
+   400→    p.next();
+   401→    parts.push(parseAnd(p));
+   402→  }
+   403→  return parts.length === 1 ? parts[0] : { type: "or", parts };
+   404→}
+   405→
+   406→// ----------------------------- evaluation -----------------------------------
+   407→
+   408→function resolveOperand(
+   409→  op: Operand,
+   410→  columns: string[],
+   411→  row: SqlValue[],
+   412→  resolver?: (n: string) => number,
+   413→): SqlValue | boolean {
+   414→  if (op.col !== undefined) {
+   415→    const idx = resolver
+   416→      ? resolver(op.col)
+   417→      : columns.findIndex((c) => c.toLowerCase() === op.col!.toLowerCase());
+   418→    if (idx < 0) throw new SqlError(`Unknown column "${op.col}"`);
+   419→    return row[idx] ?? null;
+   420→  }
+   421→  if (op.bool !== undefined) return op.bool;
+   422→  return op.val ?? null;
+   423→}
+   424→
+   425→/** Column lookup that supports qualified "table.col" names via an optional resolver. */
+   426→function colIndexOf(columns: string[], name: string, resolver?: (n: string) => number): number {
+   427→  if (resolver) {
+   428→    const i = resolver(name);
+   429→    if (i >= 0) return i;
+   430→  }
+   431→  const i = columns.findIndex((c) => c.toLowerCase() === name.toLowerCase());
+   432→  if (i < 0) throw new SqlError(`Unknown column "${name}"`);
+   433→  return i;
+   434→}
+   435→
+   436→function likeToRegex(pattern: string): RegExp {
+   437→  const esc = pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".");
+   438→  return new RegExp(`^${esc}$`, "i");
+   439→}
+   440→
+   441→function numbersEq(a: SqlValue, b: SqlValue): boolean {
+   442→  if (typeof a === "number" || typeof b === "number") {
+   443→    const na = Number(a);
+   444→    const nb = Number(b);
+   445→    if (!Number.isNaN(na) && !Number.isNaN(nb)) return na === nb;
+   446→  }
+   447→  return String(a) === String(b);
+   448→}
+   449→
+   450→function evalPred(pred: Pred, columns: string[], row: SqlValue[], resolver?: (n: string) => number): boolean {
+   451→  if (pred.type === "and") return pred.parts.every((q) => evalPred(q, columns, row, resolver));
+   452→  if (pred.type === "or") return pred.parts.some((q) => evalPred(q, columns, row, resolver));
+   453→  if (pred.type === "not") return !evalPred(pred.parts[0], columns, row, resolver);
+   454→
+   455→  const left = resolveOperand(pred.left, columns, row, resolver);
+   456→  switch (pred.type) {
+   457→    case "isnull": {
+   458→      const isNull = left === null;
+   459→      return pred.negated ? !isNull : isNull;
+   460→    }
+   461→    case "in": {
+   462→      if (left === null) return false;
+   463→      const found = pred.list!.some((v) => numbersEq(left, v));
+   464→      return pred.negated ? !found : found;
+   465→    }
+   466→    case "like": {
+   467→      if (typeof left !== "string" && left !== null) {
+   468→        return pred.negated ? !likeToRegex(pred.pattern!).test(String(left)) : likeToRegex(pred.pattern!).test(String(left));
+   469→      }
+   470→      if (left === null) return false;
+   471→      const m = likeToRegex(pred.pattern!).test(left);
+   472→      return pred.negated ? !m : m;
+   473→    }
+   474→    case "cmp": {
+   475→      if (pred.op === "truthy") return left !== null && left !== false && left !== 0;
+   476→      const right = resolveOperand(pred.right!, columns, row, resolver);
+   477→      if (left === null || right === null) return false; // SQL NULL semantics
+   478→      switch (pred.op) {
+   479→        case "=":
+   480→          return numbersEq(left, right);
+   481→        case "!=":
+   482→          return !numbersEq(left, right);
+   483→        case "<":
+   484→        case ">":
+   485→        case "<=":
+   486→        case ">=": {
+   487→          // numeric comparison when both numeric-ish, else string
+   488→          const na = Number(left);
+   489→          const nb = Number(right);
+   490→          if (!Number.isNaN(na) && !Number.isNaN(nb)) {
+   491→            if (pred.op === "<") return na < nb;
+   492→            if (pred.op === ">") return na > nb;
+   493→            if (pred.op === "<=") return na <= nb;
+   494→            return na >= nb;
+   495→          }
+   496→          const sa = String(left);
+   497→          const sb = String(right);
+   498→          if (pred.op === "<") return sa < sb;
+   499→          if (pred.op === ">") return sa > sb;
+   500→          if (pred.op === "<=") return sa <= sb;
+   501→          return sa >= sb;
+   502→        }
+   503→        default:
+   504→          throw new SqlError(`Unsupported operator "${pred.op}"`);
+   505→      }
+   506→    }
+   507→  }
+   508→}
+   509→
+   510→// --------------------------- script splitting -------------------------------
+   511→
+   512→function splitStatements(src: string): { text: string; line: number }[] {
+   513→  const out: { text: string; line: number }[] = [];
+   514→  let cur = "";
+   515→  let startLine = 1;
+   516→  let line = 1;
+   517→  let inStr: string | null = null;
+   518→  let inLineComment = false;
+   519→  let inBlock = false;
+   520→  for (let i = 0; i < src.length; i++) {
+   521→    const c = src[i];
+   522→    const n = src[i + 1] ?? "";
+   523→    if (c === "\n") line++;
+   524→    if (inLineComment) {
+   525→      if (c === "\n") inLineComment = false;
+   526→      else continue;
+   527→    }
+   528→    if (inBlock) {
+   529→      if (c === "*" && n === "/") {
+   530→        inBlock = false;
+   531→        i++;
+   532→      } else if (c === "\n") {
+   533→        cur += c;
+   534→      }
+   535→      continue;
+   536→    }
+   537→    if (inStr) {
+   538→      cur += c;
+   539→      if (c === inStr) inStr = null;
+   540→      continue;
+   541→    }
+   542→    if (c === "-" && n === "-") {
+   543→      inLineComment = true;
+   544→      i++;
+   545→      continue;
+   546→    }
+   547→    if (c === "/" && n === "*") {
+   548→      inBlock = true;
+   549→      i++;
+   550→      continue;
+   551→    }
+   552→    if (c === "'" || c === '"') {
+   553→      inStr = c;
+   554→      cur += c;
+   555→      continue;
+   556→    }
+   557→    if (cur.trim() === "" && c.trim() !== "" && startLine !== line) startLine = line;
+   558→    if (c === ";") {
+   559→      if (cur.trim()) out.push({ text: cur.trim(), line: startLine });
+   560→      cur = "";
+   561→      startLine = line;
+   562→      continue;
+   563→    }
+   564→    cur += c;
+   565→  }
+   566→  if (cur.trim()) out.push({ text: cur.trim(), line: startLine });
+   567→  return out;
+   568→}
+   569→
+   570→// --------------------------- statement executors ----------------------------
+   571→
+   572→const AGG_FUNCS = new Set(["COUNT", "SUM", "AVG", "MIN", "MAX"]);
+   573→
+   574→function snapshot(db: SqlTable[]): SqlTable[] {
+   575→  return db.map((t) => ({
+   576→    name: t.name,
+   577→    columns: [...t.columns],
+   578→    types: t.types ? [...t.types] : undefined,
+   579→    rows: t.rows.map((r) => [...r]),
+   580→    pk: t.pk ? [...t.pk] : undefined,
+   581→    fks: t.fks ? t.fks.map((f) => ({ ...f })) : undefined,
+   582→  }));
+   583→}
+   584→
+   585→/** Extract the raw text of a clause (e.g. the WHERE condition) for display. */
+   586→function clauseText(sql: string, keyword: string, stopKeywords: string[]): string {
+   587→  const lower = sql.toLowerCase();
+   588→  const start = lower.indexOf(keyword.toLowerCase());
+   589→  if (start < 0) return "";
+   590→  let end = sql.length;
+   591→  for (const stop of stopKeywords) {
+   592→    const si = lower.indexOf(stop.toLowerCase(), start + keyword.length);
+   593→    if (si >= 0 && si < end) end = si;
+   594→  }
+   595→  return sql.slice(start + keyword.length, end).trim().replace(/;$/, "");
+   596→}
+   597→
+   598→function findTable(db: SqlTable[], name: string, p: Parser): SqlTable {
+   599→  const t = db.find((x) => x.name.toLowerCase() === name.toLowerCase());
+   600→  if (!t) throw new SqlError(`Table "${name}" does not exist`);
+   601→  void p;
+   602→  return t;
+   603→}
+   604→
+   605→/** Column name, optionally table-qualified: name or table.name */
+   606→function parseColumnName(p: Parser): string {
+   607→  const first = p.expectIdent();
+   608→  if (p.isPunc(".")) {
+   609→    p.next();
+   610→    return `${first}.${p.expectIdent()}`;
+   611→  }
+   612→  return first;
+   613→}
+   614→
+   615→function parseCreate(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+   616→  p.expectKw("TABLE");
+   617→  const ifNotExists = p.isKw("IF") && (() => (p.next(), p.expectKw("NOT"), p.expectKw("EXISTS"), true))();
+   618→  const name = p.expectIdent();
+   619→  p.expectPunc("(");
+   620→  const columns: string[] = [];
+   621→  const types: string[] = [];
+   622→  const pk: string[] = [];
+   623→  const fks: SqlForeignKey[] = [];
+   624→
+   625→  // skip a balanced "(...)" group, e.g. VARCHAR(50) or DECIMAL(10,2)
+   626→  const skipParens = () => {
+   627→    if (!p.isPunc("(")) return;
+   628→    let depth = 0;
+   629→    do {
+   630→      const t = p.next();
+   631→      if (t.t === "punc" && t.v === "(") depth++;
+   632→      else if (t.t === "punc" && t.v === ")") depth--;
+   633→    } while (depth > 0);
+   634→  };
+   635→
+   636→  for (;;) {
+   637→    // table-level constraints: PRIMARY KEY (a, b) / FOREIGN KEY (c) REFERENCES t (c)
+   638→    if (p.isKw("PRIMARY")) {
+   639→      p.next();
+   640→      p.expectKw("KEY");
+   641→      p.expectPunc("(");
+   642→      for (;;) {
+   643→        pk.push(p.expectIdent());
+   644→        if (!p.eatPunc(",")) break;
+   645→      }
+   646→      p.expectPunc(")");
+   647→      if (!p.eatPunc(",")) break;
+   648→      continue;
+   649→    }
+   650→    if (p.isKw("FOREIGN")) {
+   651→      p.next();
+   652→      p.expectKw("KEY");
+   653→      p.expectPunc("(");
+   654→      const fkCol = p.expectIdent();
+   655→      p.expectPunc(")");
+   656→      p.expectKw("REFERENCES");
+   657→      const refTable = p.expectIdent();
+   658→      let refCol: string | undefined;
+   659→      if (p.eatPunc("(")) {
+   660→        refCol = p.expectIdent();
+   661→        p.expectPunc(")");
+   662→      }
+   663→      fks.push({ col: fkCol, refTable, refCol });
+   664→      if (!p.eatPunc(",")) break;
+   665→      continue;
+   666→    }
+   667→    if (p.isKw("UNIQUE") || p.isKw("CHECK") || p.isKw("CONSTRAINT")) {
+   668→      // skip tokens up to the next top-level comma or closing paren
+   669→      let depth = 0;
+   670→      for (;;) {
+   671→        const t = p.peek();
+   672→        if (!t) break;
+   673→        if (depth === 0 && t.t === "punc" && (t.v === "," || t.v === ")")) break;
+   674→        p.next();
+   675→        if (t.t === "punc" && t.v === "(") depth++;
+   676→        if (t.t === "punc" && t.v === ")") depth--;
+   677→      }
+   678→      if (!p.eatPunc(",")) break;
+   679→      continue;
+   680→    }
+   681→    const col = p.expectIdent();
+   682→    // optional type keyword(s) — possibly with (n) or (p,s) parameters.
+   683→    // constraint keywords are never part of the type
+   684→    const NOT_TYPE = new Set([
+   685→      "PRIMARY", "NOT", "KEY", "REFERENCES", "UNIQUE", "CHECK", "DEFAULT", "CONSTRAINT",
+   686→      "FOREIGN", "ON", "AND", "OR", "IN", "LIKE", "IS", "NULL",
+   687→    ]);
+   688→    let type = "";
+   689→    for (;;) {
+   690→      const t = p.peek();
+   691→      if (t && t.t === "word" && !p.isPunc(",") && !p.isPunc(")")) {
+   692→        const w = t.v.toUpperCase();
+   693→        if (KEYWORDS.has(w) && !NOT_TYPE.has(w) && !AGG_FUNCS.has(w)) {
+   694→          p.next();
+   695→          type = type ? `${type} ${w}` : w;
+   696→        } else break;
+   697→      } else break;
+   698→    }
+   699→    skipParens();
+   700→    let isPk = false;
+   701→    while (p.eatKw("PRIMARY")) {
+   702→      p.expectKw("KEY");
+   703→      isPk = true;
+   704→    }
+   705→    while (p.eatKw("NOT")) p.expectKw("NULL");
+   706→    while (p.eatKw("UNIQUE")) {
+   707→      /* accepted, ignored */
+   708→    }
+   709→    if (p.isKw("CHECK")) {
+   710→      p.next();
+   711→      skipParens();
+   712→    }
+   713→    if (p.eatKw("DEFAULT")) p.next(); // skip the default literal
+   714→    if (isPk) pk.push(col);
+   715→    // inline [REFERENCES other [(col)] [ON DELETE ...]]
+   716→    if (p.eatKw("REFERENCES")) {
+   717→      const refTable = p.expectIdent();
+   718→      let refCol: string | undefined;
+   719→      if (p.eatPunc("(")) {
+   720→        refCol = p.expectIdent();
+   721→        p.expectPunc(")");
+   722→      }
+   723→      while (p.isKw("ON")) {
+   724→        p.next(); // ON
+   725→        p.next(); // DELETE / UPDATE
+   726→        p.next(); // CASCADE / SET / ... (best effort)
+   727→      }
+   728→      fks.push({ col, refTable, refCol });
+   729→    }
+   730→    columns.push(col);
+   731→    types.push(type || "TEXT");
+   732→    if (!p.eatPunc(",")) break;
+   733→  }
+   734→  p.expectPunc(")");
+   735→  p.expectEnd();
+   736→
+   737→  if (!ifNotExists && db.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
+   738→    throw new SqlError(`Table "${name}" already exists`);
+   739→  }
+   740→  const created: SqlTable = { name, columns, types, rows: [] };
+   741→  if (pk.length) created.pk = pk;
+   742→  if (fks.length) created.fks = fks;
+   743→  db.push(created);
+   744→  return {
+   745→    line,
+   746→    sql: text,
+   747→    kind: "create",
+   748→    target: name,
+   749→    desc: `Created table ${name} with columns (${columns.join(", ")})`,
+   750→    pipeline: [{ clause: "CREATE", detail: `${columns.length} columns`, rowsIn: 0, rowsOut: 0 }],
+   751→    db: snapshot(db),
+   752→    change: { table: name, newTable: true },
+   753→  };
+   754→}
+   755→
+   756→function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+   757→  p.expectKw("INTO");
+   758→  const name = p.expectIdent();
+   759→  const table = findTable(db, name, p);
+   760→  let colIdxs: number[] | null = null;
+   761→  if (p.eatPunc("(")) {
+   762→    colIdxs = [];
+   763→    for (;;) {
+   764→      const col = p.expectIdent();
+   765→      const idx = table.columns.findIndex((c) => c.toLowerCase() === col.toLowerCase());
+   766→      if (idx < 0) throw new SqlError(`Table "${name}" has no column "${col}"`);
+   767→      colIdxs.push(idx);
+   768→      if (!p.eatPunc(",")) break;
+   769→    }
+   770→    p.expectPunc(")");
+   771→  }
+   772→  p.expectKw("VALUES");
+   773→  const inserted: number[] = [];
+   774→  for (;;) {
+   775→    p.expectPunc("(");
+   776→    const vals: SqlValue[] = [];
+   777→    for (;;) {
+   778→      const t = p.next();
+   779→      if (t.t === "num") vals.push(Number(t.v));
+   780→      else if (t.t === "str") vals.push(t.v);
+   781→      else if (t.t === "word") {
+   782→        const up = t.v.toUpperCase();
+   783→        if (up === "NULL") vals.push(null);
+   784→        else if (up === "TRUE") vals.push(1);
+   785→        else if (up === "FALSE") vals.push(0);
+   786→        else throw new SqlError(`Use a literal value, not "${t.v}", inside VALUES`);
+   787→      } else throw new SqlError(`Unexpected token "${t.v}" inside VALUES`);
+   788→      if (!p.eatPunc(",")) break;
+   789→    }
+   790→    p.expectPunc(")");
+   791→    const target = table.columns.map(() => null);
+   792→    if (colIdxs) {
+   793→      if (colIdxs.length !== vals.length) {
+   794→        throw new SqlError(`${vals.length} values do not match ${colIdxs.length} columns`);
+   795→      }
+   796→      colIdxs.forEach((idx, k) => (target[idx] = vals[k]));
+   797→    } else {
+   798→      if (vals.length !== table.columns.length) {
+   799→        throw new SqlError(`${vals.length} values do not match ${table.columns.length} columns of ${name}`);
+   800→      }
+   801→      for (let k = 0; k < vals.length; k++) target[k] = vals[k];
+   802→    }
+   803→    table.rows.push(target);
+   804→    inserted.push(table.rows.length - 1);
+   805→    if (!p.eatPunc(",")) break;
+   806→  }
+   807→  p.expectEnd();
+   808→  const pipeline: SqlPipelineStage[] = [
+   809→    {
+   810→      clause: "INSERT",
+   811→      detail: `${inserted.length} row${inserted.length === 1 ? "" : "s"} appended`,
+   812→      rowsIn: table.rows.length - inserted.length,
+   813→      rowsOut: table.rows.length,
+   814→    },
+   815→  ];
+   816→  return {
+   817→    line,
+   818→    sql: text,
+   819→    kind: "insert",
+   820→    target: name,
+   821→    affected: inserted.length,
+   822→    desc: `Inserted ${inserted.length} row${inserted.length === 1 ? "" : "s"} into ${name}`,
+   823→    pipeline,
+   824→    db: snapshot(db),
+   825→    change: { table: name, added: inserted },
+   826→  };
+   827→}
+   828→
+   829→interface SelectItem {
+   830→  col?: string;
+   831→  agg?: string;
+   832→  aggArg?: string; // "*" or column name
+   833→  alias?: string;
+   834→}
+   835→
+   836→function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+   837→  // column spec
+   838→  const items: SelectItem[] = [];
+   839→  let star = false;
+   840→  if (p.eatPunc("*")) {
+   841→    star = true;
+   842→  } else {
+   843→    for (;;) {
+   844→      const t = p.peek();
+   845→      if (!t) throw new SqlError("Unexpected end of SELECT");
+   846→      if (t.t === "word" && AGG_FUNCS.has(t.v.toUpperCase())) {
+   847→        const agg = t.v.toUpperCase();
+   848→        p.next();
+   849→        p.expectPunc("(");
+   850→        let arg = "*";
+   851→        if (!p.eatPunc("*")) arg = parseColumnName(p);
+   852→        p.expectPunc(")");
+   853→        let alias: string | undefined;
+   854→        if (p.eatKw("AS")) alias = p.expectIdent();
+   855→        items.push({ agg, aggArg: arg, alias: alias ?? `${agg.toLowerCase()}(${arg})` });
+   856→      } else {
+   857→        const col = parseColumnName(p);
+   858→        let alias: string | undefined;
+   859→        if (p.eatKw("AS")) alias = p.expectIdent();
+   860→        items.push({ col, alias: alias ?? col });
+   861→      }
+   862→      if (!p.eatPunc(",")) break;
+   863→    }
+   864→  }
+   865→  p.expectKw("FROM");
+   866→  const name = p.expectIdent();
+   867→  const table = findTable(db, name, p);
+   868→
+   869→  // optional JOIN: FROM a [INNER|LEFT [OUTER]] JOIN b ON <condition>
+   870→  let joinSpec: {
+   871→    type: "inner" | "left";
+   872→    name: string;
+   873→    table: SqlTable;
+   874→    pred: Pred;
+   875→    onText: string;
+   876→  } | null = null;
+   877→  if (p.isKw("INNER") || p.isKw("LEFT") || p.isKw("JOIN")) {
+   878→    let jtype: "inner" | "left" = "inner";
+   879→    if (p.eatKw("LEFT")) {
+   880→      p.eatKw("OUTER");
+   881→      jtype = "left";
+   882→    } else {
+   883→      p.eatKw("INNER");
+   884→    }
+   885→    p.expectKw("JOIN");
+   886→    const jname = p.expectIdent();
+   887→    const jtable = findTable(db, jname, p);
+   888→    p.expectKw("ON");
+   889→    const onText = (() => {
+   890→      const m = /\bon\b/i.exec(text);
+   891→      if (!m) return "";
+   892→      let end = text.length;
+   893→      for (const stop of ["WHERE", "ORDER BY", "LIMIT", "GROUP BY"]) {
+   894→        const si = text.toLowerCase().indexOf(stop.toLowerCase(), m.index + 2);
+   895→        if (si >= 0 && si < end) end = si;
+   896→      }
+   897→      return text.slice(m.index + 2, end).trim().replace(/;$/, "");
+   898→    })();
+   899→    const jpred = parseOr(p);
+   900→    joinSpec = { type: jtype, name: jname, table: jtable, pred: jpred, onText };
+   901→  }
+   902→
+   903→  let pred: Pred | null = null;
+   904→  if (p.eatKw("WHERE")) pred = parseOr(p);
+   905→
+   906→  // ORDER BY col [ASC|DESC]
+   907→  let orderCol: string | null = null;
+   908→  let orderDesc = false;
+   909→  if (p.eatKw("ORDER")) {
+   910→    p.expectKw("BY");
+   911→    orderCol = parseColumnName(p);
+   912→    if (p.eatKw("DESC")) orderDesc = true;
+   913→    else p.eatKw("ASC");
+   914→  }
+   915→  let limit: number | null = null;
+   916→  if (p.eatKw("LIMIT")) {
+   917→    const t = p.next();
+   918→    if (t.t !== "num") throw new SqlError("LIMIT expects a number");
+   919→    limit = Number(t.v);
+   920→  }
+   921→  p.expectEnd();
+   922→
+   923→  // Build the working table: for a JOIN this is the combined left×right rows.
+   924→  let vtable = table;
+   925→  let resolver: ((n: string) => number) | undefined;
+   926→  let joinInfo: SqlJoinInfo | undefined;
+   927→  if (joinSpec) {
+   928→    const leftCount = table.columns.length;
+   929→    const combined = [...table.columns];
+   930→    joinSpec.table.columns.forEach((c) => {
+   931→      // disambiguate columns that exist in both tables with table-qualified names
+   932→      combined.push(
+   933→        table.columns.some((x) => x.toLowerCase() === c.toLowerCase())
+   934→          ? `${joinSpec!.name}.${c}`
+   935→          : c,
+   936→      );
+   937→    });
+   938→    const lt = table.name.toLowerCase();
+   939→    const jt = joinSpec.name.toLowerCase();
+   940→    resolver = (nm: string): number => {
+   941→      const exact = combined.findIndex((c) => c.toLowerCase() === nm.toLowerCase());
+   942→      if (exact >= 0) return exact;
+   943→      const dot = nm.indexOf(".");
+   944→      if (dot > 0) {
+   945→        const t = nm.slice(0, dot).toLowerCase();
+   946→        const c = nm.slice(dot + 1).toLowerCase();
+   947→        if (t === lt) {
+   948→          const i = table.columns.findIndex((x) => x.toLowerCase() === c);
+   949→          if (i >= 0) return i;
+   950→        }
+   951→        if (t === jt) {
+   952→          const i = joinSpec!.table.columns.findIndex((x) => x.toLowerCase() === c);
+   953→          if (i >= 0) return leftCount + i;
+   954→        }
+   955→      }
+   956→      return -1;
+   957→    };
+   958→    const joinedRows: SqlValue[][] = [];
+   959→    const leftMatchCounts: number[] = [];
+   960→    let matchedLeft = 0;
+   961→    let unmatchedLeft = 0;
+   962→    let nullPadded = 0;
+   963→    for (const lrow of table.rows) {
+   964→      let m = 0;
+   965→      for (const rrow of joinSpec.table.rows) {
+   966→        const row = [...lrow, ...rrow];
+   967→        if (evalPred(joinSpec.pred, combined, row, resolver)) {
+   968→          joinedRows.push(row);
+   969→          m++;
+   970→        }
+   971→      }
+   972→      if (m > 0) matchedLeft++;
+   973→      else {
+   974→        unmatchedLeft++;
+   975→        if (joinSpec.type === "left") {
+   976→          joinedRows.push([...lrow, ...joinSpec.table.columns.map(() => null)]);
+   977→          nullPadded++;
+   978→        }
+   979→      }
+   980→      leftMatchCounts.push(m);
+   981→    }
+   982→    vtable = { name: table.name, columns: combined, rows: joinedRows };
+   983→    joinInfo = {
+   984→      type: joinSpec.type,
+   985→      leftTable: table.name,
+   986→      rightTable: joinSpec.name,
+   987→      on: joinSpec.onText,
+   988→      leftRows: table.rows.length,
+   989→      rightRows: joinSpec.table.rows.length,
+   990→      pairs: joinedRows.length,
+   991→      matchedLeft,
+   992→      unmatchedLeft,
+   993→      nullPadded,
+   994→      leftMatchCounts,
+   995→    };
+   996→  }
+   997→
+   998→  const hasAgg = items.some((it) => it.agg);
+   999→  // WHERE filter
+  1000→  let matched: { idx: number; row: SqlValue[] }[] = [];
+  1001→  vtable.rows.forEach((row, idx) => {
+  1002→    if (!pred || evalPred(pred, vtable.columns, row, resolver)) matched.push({ idx, row });
+  1003→  });
+  1004→
+  1005→  let resultColumns: string[];
+  1006→  let resultRows: SqlValue[][];
+  1007→
+  1008→  if (hasAgg) {
+  1009→    resultColumns = items.map((it) => it.alias ?? it.agg!);
+  1010→    resultRows = [
+  1011→      items.map((it) => {
+  1012→        const vals = matched.map((m) => {
+  1013→          if (it.aggArg === "*") return null;
+  1014→          const ci = colIndexOf(vtable.columns, it.aggArg!, resolver);
+  1015→          return m.row[ci] ?? null;
+  1016→        });
+  1017→        const nums = vals.filter((v): v is number => typeof v === "number");
+  1018→        switch (it.agg) {
+  1019→          case "COUNT":
+  1020→            return it.aggArg === "*" ? matched.length : vals.filter((v) => v !== null).length;
+  1021→          case "SUM":
+  1022→            return nums.length ? nums.reduce((a, b) => a + b, 0) : 0;
+  1023→          case "AVG":
+  1024→            return nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100 : null;
+  1025→          case "MIN":
+  1026→            return nums.length ? Math.min(...nums) : null;
+  1027→          case "MAX":
+  1028→            return nums.length ? Math.max(...nums) : null;
+  1029→          default:
+  1030→            return null;
+  1031→        }
+  1032→      }),
+  1033→    ];
+  1034→  } else {
+  1035→    const colIdxs = star
+  1036→      ? vtable.columns.map((_, i) => i)
+  1037→      : items.map((it) => colIndexOf(vtable.columns, it.col ?? "", resolver));
+  1038→    // ORDER BY sorts on the SOURCE column so you may order by a column that
+  1039→    // is not part of the projection (SELECT name ... ORDER BY id works)
+  1040→    if (orderCol) {
+  1041→      const ci = colIndexOf(vtable.columns, orderCol, resolver);
+  1042→      matched.sort((a, b) => {
+  1043→        const av = a.row[ci] ?? null;
+  1044→        const bv = b.row[ci] ?? null;
+  1045→        if (av === null) return 1;
+  1046→        if (bv === null) return -1;
+  1047→        const na = Number(av);
+  1048→        const nb = Number(bv);
+  1049→        const cmp =
+  1050→          !Number.isNaN(na) && !Number.isNaN(nb) ? na - nb : String(av).localeCompare(String(bv));
+  1051→        return orderDesc ? -cmp : cmp;
+  1052→      });
+  1053→    }
+  1054→    resultColumns = star ? vtable.columns : items.map((it) => it.alias ?? it.col!);
+  1055→    resultRows = matched.map((m) => colIdxs.map((cidx) => m.row[cidx] ?? null));
+  1056→    if (limit !== null) resultRows = resultRows.slice(0, limit);
+  1057→  }
+  1058→
+  1059→  // clause-by-clause pipeline for the UI (how rows flow through the query)
+  1060→  const pipeline: SqlPipelineStage[] = [
+  1061→    { clause: "FROM", detail: name, rowsIn: table.rows.length, rowsOut: table.rows.length },
+  1062→  ];
+  1063→  if (joinSpec) {
+  1064→    pipeline.push({
+  1065→      clause: "JOIN",
+  1066→      detail: `${joinSpec.type.toUpperCase()} JOIN ${joinSpec.name} ON ${joinSpec.onText || "condition"}`,
+  1067→      rowsIn: table.rows.length,
+  1068→      rowsOut: vtable.rows.length,
+  1069→    });
+  1070→  }
+  1071→  if (pred) {
+  1072→    pipeline.push({
+  1073→      clause: "WHERE",
+  1074→      detail: clauseText(text, "WHERE", ["ORDER BY", "LIMIT"]) || "condition",
+  1075→      rowsIn: vtable.rows.length,
+  1076→      rowsOut: matched.length,
+  1077→    });
+  1078→  }
+  1079→  if (hasAgg) {
+  1080→    pipeline.push({
+  1081→      clause: "AGGREGATE",
+  1082→      detail: items.map((it) => it.alias ?? it.agg!).join(", "),
+  1083→      rowsIn: matched.length,
+  1084→      rowsOut: resultRows.length,
+  1085→    });
+  1086→  } else {
+  1087→    if (orderCol) {
+  1088→      pipeline.push({
+  1089→        clause: "ORDER BY",
+  1090→        detail: `${orderCol} ${orderDesc ? "DESC" : "ASC"}`,
+  1091→        rowsIn: matched.length,
+  1092→        rowsOut: matched.length,
+  1093→      });
+  1094→    }
+  1095→    if (limit !== null) {
+  1096→      pipeline.push({
+  1097→        clause: "LIMIT",
+  1098→        detail: String(limit),
+  1099→        rowsIn: matched.length,
+  1100→        rowsOut: resultRows.length,
+  1101→      });
+  1102→    }
+  1103→    pipeline.push({
+  1104→      clause: "SELECT",
+  1105→      detail: star ? "*" : items.map((it) => it.alias ?? it.col!).join(", "),
+  1106→      rowsIn: resultRows.length,
+  1107→      rowsOut: resultRows.length,
+  1108→    });
+  1109→  }
+  1110→
+  1111→  const joinNote = joinInfo
+  1112→    ? ` — joined ${joinInfo.rightTable} (${joinInfo.matchedLeft}/${joinInfo.leftRows} ${joinInfo.leftTable} rows matched)`
+  1113→    : "";
+  1114→  const whereNote = pred ? " matching the WHERE condition" : "";
+  1115→  return {
+  1116→    line,
+  1117→    sql: text,
+  1118→    kind: "select",
+  1119→    target: name,
+  1120→    affected: resultRows.length,
+  1121→    desc: `SELECT returned ${resultRows.length} row${resultRows.length === 1 ? "" : "s"} from ${name}${joinNote}${whereNote}`,
+  1122→    resultColumns,
+  1123→    resultRows,
+  1124→    pipeline,
+  1125→    join: joinInfo,
+  1126→    db: snapshot(db),
+  1127→  };
+  1128→}
+  1129→
+  1130→function parseUpdate(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+  1131→  const name = p.expectIdent();
+  1132→  const table = findTable(db, name, p);
+  1133→  p.expectKw("SET");
+  1134→  const sets: { col: string; val: SqlValue }[] = [];
+  1135→  for (;;) {
+  1136→    const col = p.expectIdent();
+  1137→    const eq = p.next();
+  1138→    if (!(eq.t === "op" && eq.v === "=")) {
+  1139→      throw new SqlError(`Expected "=" after "${col}" in SET`);
+  1140→    }
+  1141→    const t = p.next();
+  1142→    let val: SqlValue;
+  1143→    if (t.t === "num") val = Number(t.v);
+  1144→    else if (t.t === "str") val = t.v;
+  1145→    else if (t.t === "word") {
+  1146→      const up = t.v.toUpperCase();
+  1147→      if (up === "NULL") val = null;
+  1148→      else if (up === "TRUE") val = 1;
+  1149→      else if (up === "FALSE") val = 0;
+  1150→      else throw new SqlError(`SET needs a literal value, not "${t.v}"`);
+  1151→    } else throw new SqlError(`Unexpected token "${t.v}" in SET`);
+  1152→    sets.push({ col, val });
+  1153→    if (!p.eatPunc(",")) break;
+  1154→  }
+  1155→  let pred: Pred | null = null;
+  1156→  if (p.eatKw("WHERE")) pred = parseOr(p);
+  1157→  p.expectEnd();
+  1158→
+  1159→  const updated: number[] = [];
+  1160→  table.rows.forEach((row, idx) => {
+  1161→    if (pred && !evalPred(pred, table.columns, row)) return;
+  1162→    for (const s of sets) {
+  1163→      const ci = table.columns.findIndex((c) => c.toLowerCase() === s.col.toLowerCase());
+  1164→      if (ci < 0) throw new SqlError(`Table "${name}" has no column "${s.col}"`);
+  1165→      row[ci] = s.val;
+  1166→    }
+  1167→    updated.push(idx);
+  1168→  });
+  1169→  const fmtVal = (v: SqlValue) => (typeof v === "string" ? `'${v}'` : v === null ? "NULL" : String(v));
+  1170→  const pipeline: SqlPipelineStage[] = [
+  1171→    { clause: "SCAN", detail: name, rowsIn: table.rows.length, rowsOut: table.rows.length },
+  1172→  ];
+  1173→  if (pred) {
+  1174→    pipeline.push({
+  1175→      clause: "WHERE",
+  1176→      detail: clauseText(text, "WHERE", []) || "condition",
+  1177→      rowsIn: table.rows.length,
+  1178→      rowsOut: updated.length,
+  1179→    });
+  1180→  }
+  1181→  pipeline.push({
+  1182→    clause: "SET",
+  1183→    detail: sets.map((s) => `${s.col} = ${fmtVal(s.val)}`).join(", "),
+  1184→    rowsIn: updated.length,
+  1185→    rowsOut: updated.length,
+  1186→  });
+  1187→
+  1188→  return {
+  1189→    line,
+  1190→    sql: text,
+  1191→    kind: "update",
+  1192→    target: name,
+  1193→    affected: updated.length,
+  1194→    desc: `Updated ${updated.length} row${updated.length === 1 ? "" : "s"} in ${name}`,
+  1195→    pipeline,
+  1196→    db: snapshot(db),
+  1197→    change: { table: name, updated },
+  1198→  };
+  1199→}
+  1200→
+  1201→function parseDelete(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+  1202→  p.expectKw("FROM");
+  1203→  const name = p.expectIdent();
+  1204→  const table = findTable(db, name, p);
+  1205→  let pred: Pred | null = null;
+  1206→  if (p.eatKw("WHERE")) pred = parseOr(p);
+  1207→  p.expectEnd();
+  1208→
+  1209→  const removed: number[] = [];
+  1210→  const kept: SqlValue[][] = [];
+  1211→  table.rows.forEach((row, idx) => {
+  1212→    if (!pred || evalPred(pred, table.columns, row)) removed.push(idx);
+  1213→    else kept.push(row);
+  1214→  });
+  1215→  table.rows = kept;
+  1216→  const scanned = removed.length + kept.length;
+  1217→  const pipeline: SqlPipelineStage[] = [
+  1218→    { clause: "SCAN", detail: name, rowsIn: scanned, rowsOut: scanned },
+  1219→  ];
+  1220→  if (pred) {
+  1221→    pipeline.push({
+  1222→      clause: "WHERE",
+  1223→      detail: clauseText(text, "WHERE", []) || "condition",
+  1224→      rowsIn: scanned,
+  1225→      rowsOut: removed.length,
+  1226→    });
+  1227→  }
+  1228→  pipeline.push({
+  1229→    clause: "DELETE",
+  1230→    detail: `${removed.length} row${removed.length === 1 ? "" : "s"} removed`,
+  1231→    rowsIn: removed.length,
+  1232→    rowsOut: kept.length,
+  1233→  });
+  1234→
+  1235→  return {
+  1236→    line,
+  1237→    sql: text,
+  1238→    kind: "delete",
+  1239→    target: name,
+  1240→    affected: removed.length,
+  1241→    desc: `Deleted ${removed.length} row${removed.length === 1 ? "" : "s"} from ${name}`,
+  1242→    pipeline,
+  1243→    db: snapshot(db),
+  1244→    change: { table: name, removed },
+  1245→  };
+  1246→}
+  1247→
+  1248→function parseDrop(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
+  1249→  const ifExists = p.isKw("IF") && (() => (p.next(), p.expectKw("EXISTS"), true))();
+  1250→  const name = p.expectIdent();
+  1251→  p.expectEnd();
+  1252→  const idx = db.findIndex((t) => t.name.toLowerCase() === name.toLowerCase());
+  1253→  if (idx < 0) {
+  1254→    if (ifExists) {
+  1255→      return {
+  1256→        line,
+  1257→        sql: text,
+  1258→        kind: "drop",
+  1259→        target: name,
+  1260→        desc: `Table ${name} did not exist (IF EXISTS)`,
+  1261→        db: snapshot(db),
+  1262→      };
+  1263→    }
+  1264→    throw new SqlError(`Table "${name}" does not exist`);
+  1265→  }
+  1266→  const rowCount = db[idx].rows.length;
+  1267→  db.splice(idx, 1);
+  1268→  return {
+  1269→    line,
+  1270→    sql: text,
+  1271→    kind: "drop",
+  1272→    target: name,
+  1273→    desc: `Dropped table ${name}`,
+  1274→    pipeline: [{
+  1275→      clause: "DROP",
+  1276→      detail: `${rowCount} row${rowCount === 1 ? "" : "s"} discarded`,
+  1277→      rowsIn: rowCount,
+  1278→      rowsOut: 0,
+  1279→    }],
+  1280→    db: snapshot(db),
+  1281→    change: { table: name, droppedTable: true },
+  1282→  };
+  1283→}
+  1284→
+  1285→// ------------------------------ entry point ---------------------------------
+  1286→
+  1287→function execStatement(text: string, line: number, db: SqlTable[]): SqlStep {
+  1288→  const p = new Parser(tokenize(text));
+  1289→  const first = p.peek();
+  1290→  if (!first || first.t !== "word") throw new SqlError("Empty or unreadable statement");
+  1291→  const kw = first.v.toUpperCase();
+  1292→  p.next();
+  1293→  switch (kw) {
+  1294→    case "CREATE":
+  1295→      return parseCreate(p, db, line, text);
+  1296→    case "INSERT":
+  1297→      return parseInsert(p, db, line, text);
+  1298→    case "SELECT":
+  1299→      return parseSelect(p, db, line, text);
+  1300→    case "UPDATE":
+  1301→      return parseUpdate(p, db, line, text);
+  1302→    case "DELETE":
+  1303→      return parseDelete(p, db, line, text);
+  1304→    case "DROP":
+  1305→      return parseDrop(p, db, line, text);
+  1306→    default:
+  1307→      throw new SqlError(`Unsupported statement "${kw}" — try CREATE TABLE, INSERT, SELECT, UPDATE, DELETE or DROP`);
+  1308→  }
+  1309→}
+  1310→
+  1311→export function runSqlScript(src: string): SqlRunResult {
+  1312→  const stmts = splitStatements(src);
+  1313→  const db: SqlTable[] = [];
+  1314→  const steps: SqlStep[] = [];
+  1315→  for (const st of stmts) {
+  1316→    try {
+  1317→      steps.push(execStatement(st.text, st.line, db));
+  1318→    } catch (e) {
+  1319→      const message = e instanceof SqlError ? e.message : `Could not run the statement: ${String(e)}`;
+  1320→      return {
+  1321→        steps,
+  1322→        error: { message, line: st.line },
+  1323→      };
+  1324→    }
+  1325→  }
+  1326→  return { steps };
+  1327→}
+  1328→
+  1329→// --------------------------- CompileResult bridge ---------------------------
+  1330→
+  1331→function fmtCell(v: SqlValue): string {
+  1332→  if (v === null) return "NULL";
+  1333→  return String(v);
+  1334→}
+  1335→
+  1336→function stepOutputText(s: SqlStep): string | undefined {
+  1337→  if (s.resultRows) {
+  1338→    const cols = s.resultColumns ?? [];
+  1339→    const lines = [cols.join(" | "), "-".repeat(Math.max(cols.join(" | ").length, 8))];
+  1340→    for (const r of s.resultRows.slice(0, 25)) lines.push(r.map(fmtCell).join(" | "));
+  1341→    if (s.resultRows.length > 25) lines.push(`... ${s.resultRows.length - 25} more rows`);
+  1342→    return lines.join("\n");
+  1343→  }
+  1344→  if (s.kind === "create") return `table ${s.target} created`;
+  1345→  if (s.kind === "drop") return `table ${s.target} dropped`;
+  1346→  if (s.affected !== undefined) return `${s.affected} row${s.affected === 1 ? "" : "s"} affected`;
+  1347→  return undefined;
+  1348→}
+  1349→
+  1350→/** Run a SQL script and shape the result as a generic CompileResult so the
+  1351→ *  existing playback engine (timeline, breakpoints, predict mode, narration)
+  1352→ *  works unchanged. */
+  1353→export function sqlToCompileResult(src: string): { result: CompileResult; run: SqlRunResult } {
+  1354→  const run = runSqlScript(src);
+  1355→  const steps: ExecStep[] = run.steps.map((s, i) => ({
+  1356→    nodeId: `sql-${i}`,
+  1357→    desc: s.error ?? s.desc,
+  1358→    line: s.line,
+  1359→    vars: s.db.map((t) => ({ name: t.name, value: `${t.rows.length} rows`, scope: "table" })),
+  1360→    output: stepOutputText(s),
+  1361→    error: s.error,
+  1362→  }));
+  1363→  return {
+  1364→    run,
+  1365→    result: {
+  1366→      steps,
+  1367→      parseError: run.error ? { message: run.error.message, line: run.error.line } : undefined,
+  1368→    },
+  1369→  };
+  1370→}
+  1371→

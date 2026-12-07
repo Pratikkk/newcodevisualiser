@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   Lock,
   Zap,
+  Medal,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -43,6 +44,7 @@ const ICONS: Record<string, LucideIcon> = {
   layers: Layers,
   target: Target,
   trophy: Trophy,
+  medal: Medal,
 };
 
 interface ChallengeInfo {

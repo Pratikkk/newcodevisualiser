@@ -75,12 +75,15 @@ const PIPELINE_CHIP: Record<string, string> = {
   JOIN: "border-emerald-300 bg-emerald-50 text-emerald-800",
   WHERE: "border-amber-300 bg-amber-50 text-amber-800",
   SET: "border-amber-300 bg-amber-50 text-amber-800",
+  GROUP: "border-sky-300 bg-sky-50 text-sky-800",
+  AGGREGATE: "border-sky-300 bg-sky-50 text-sky-800",
+  HAVING: "border-orange-300 bg-orange-50 text-orange-800",
+  DISTINCT: "border-teal-300 bg-teal-50 text-teal-800",
   "ORDER BY": "border-violet-300 bg-violet-50 text-violet-800",
   LIMIT: "border-rose-300 bg-rose-50 text-rose-800",
   DELETE: "border-rose-300 bg-rose-50 text-rose-800",
   DROP: "border-rose-300 bg-rose-50 text-rose-800",
   SELECT: "border-zinc-400 bg-zinc-100 text-zinc-800",
-  AGGREGATE: "border-zinc-400 bg-zinc-100 text-zinc-800",
   CREATE: "border-violet-300 bg-violet-50 text-violet-800",
 };
 
@@ -265,9 +268,18 @@ function JoinPill({
 
 function JoinFlow({ step }: { step: SqlStep }) {
   const join = step.join!;
-  const left = step.db.find((t) => t.name.toLowerCase() === join.leftTable.toLowerCase());
-  const right = step.db.find((t) => t.name.toLowerCase() === join.rightTable.toLowerCase());
-  const shown = Math.min(join.leftRows, JOIN_MAX_PILLS);
+  const isRight = join.type === "right";
+  // a RIGHT JOIN keeps every right row — display it with the roles swapped so
+  // the "kept" side is always on the left of the diagram
+  const primaryName = isRight ? join.rightTable : join.leftTable;
+  const primaryRows = isRight ? join.rightRows : join.leftRows;
+  const primaryCounts = isRight ? (join.rightMatchCounts ?? []) : join.leftMatchCounts;
+  const primarySrc = isRight ? right : left;
+  const secondaryName = isRight ? join.leftTable : join.rightTable;
+  const secondaryRows = isRight ? join.leftRows : join.rightRows;
+  const secondarySrc = isRight ? left : right;
+  const typeLabel = join.type === "left" ? "LEFT" : isRight ? "RIGHT" : "INNER";
+  const shown = Math.min(primaryRows, JOIN_MAX_PILLS);
   const stat = (n: number, label: string, cls: string) => (
     <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${cls}`}>{n} {label}</span>
   );
@@ -296,27 +308,27 @@ function JoinFlow({ step }: { step: SqlStep }) {
           {join.unmatchedLeft > 0 &&
             stat(
               join.unmatchedLeft,
-              join.type === "left" ? "null-padded" : "dropped",
-              join.type === "left" ? "bg-amber-100 text-amber-700" : "bg-rose-100 text-rose-700",
+              join.type === "inner" ? "dropped" : "null-padded",
+              join.type === "inner" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700",
             )}
         </span>
       </div>
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-3">
-        {/* left table rows */}
+        {/* primary (kept) table rows */}
         <div className="min-w-0">
           <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500">
-            {join.leftTable} <span className="font-normal text-zinc-400">· {join.leftRows} rows</span>
+            {primaryName} <span className="font-normal text-zinc-400">· {primaryRows} rows</span>
           </div>
           <div className="flex flex-col gap-1">
             {Array.from({ length: shown }, (_, i) => {
-              const matches = join.leftMatchCounts[i] ?? 0;
-              const label = left?.rows[i]?.[0] != null ? String(left.rows[i][0]) : `row ${i + 1}`;
+              const matches = primaryCounts[i] ?? 0;
+              const label = primarySrc?.rows[i]?.[0] != null ? String(primarySrc.rows[i][0]) : `row ${i + 1}`;
               const variant =
-                matches > 0 ? "matched" : join.type === "left" ? "padded" : "dropped";
+                matches > 0 ? "matched" : join.type === "inner" ? "dropped" : "padded";
               return <JoinPill key={i} label={label} matches={matches} variant={variant} index={i} />;
             })}
-            {join.leftRows > JOIN_MAX_PILLS && (
-              <div className="pl-1 text-[10px] text-zinc-400">+{join.leftRows - JOIN_MAX_PILLS} more rows</div>
+            {primaryRows > JOIN_MAX_PILLS && (
+              <div className="pl-1 text-[10px] text-zinc-400">+{primaryRows - JOIN_MAX_PILLS} more rows</div>
             )}
           </div>
         </div>
@@ -324,7 +336,7 @@ function JoinFlow({ step }: { step: SqlStep }) {
         <div className="flex flex-col items-center gap-1 pt-4">
           <ArrowRight className="h-4 w-4 text-violet-400" aria-hidden />
           <span className="hidden font-mono text-[9px] text-zinc-400 sm:inline">
-            {join.type === "left" ? "LEFT" : "INNER"}
+            {typeLabel}
           </span>
           <svg
             width="36"
@@ -354,24 +366,24 @@ function JoinFlow({ step }: { step: SqlStep }) {
             ))}
           </svg>
         </div>
-        {/* right table rows */}
+        {/* secondary table rows */}
         <div className="min-w-0">
           <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500">
-            {join.rightTable} <span className="font-normal text-zinc-400">· {join.rightRows} rows</span>
+            {secondaryName} <span className="font-normal text-zinc-400">· {secondaryRows} rows</span>
           </div>
           <div className="flex flex-col gap-1">
-            {Array.from({ length: Math.min(join.rightRows, JOIN_MAX_PILLS) }, (_, i) => (
+            {Array.from({ length: Math.min(secondaryRows, JOIN_MAX_PILLS) }, (_, i) => (
               <JoinPill
                 key={i}
-                label={right?.rows[i]?.[0] != null ? String(right.rows[i][0]) : `row ${i + 1}`}
+                label={secondarySrc?.rows[i]?.[0] != null ? String(secondarySrc.rows[i][0]) : `row ${i + 1}`}
                 variant="plain"
                 index={i}
               />
             ))}
-            {join.rightRows > JOIN_MAX_PILLS && (
-              <div className="pl-1 text-[10px] text-zinc-400">+{join.rightRows - JOIN_MAX_PILLS} more rows</div>
+            {secondaryRows > JOIN_MAX_PILLS && (
+              <div className="pl-1 text-[10px] text-zinc-400">+{secondaryRows - JOIN_MAX_PILLS} more rows</div>
             )}
-            {join.rightRows === 0 && <div className="pl-1 text-[10px] text-zinc-400">empty table</div>}
+            {secondaryRows === 0 && <div className="pl-1 text-[10px] text-zinc-400">empty table</div>}
           </div>
         </div>
       </div>

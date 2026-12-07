@@ -29,6 +29,7 @@ import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
 import { ChartsPanel } from "@/components/visualizer/ChartsPanel";
 import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
 import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
+import { SqlLearnPanel } from "@/components/visualizer/SqlLearnPanel";
 import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
 import {
   applyEvents,
@@ -308,9 +309,13 @@ export default function Home() {
   );
 
   // restore saved learning progress after mount (no SSR data, so no
-  // hydration mismatch)
+  // hydration mismatch). The ref is updated synchronously here because the
+  // draft-restore effect below may call visualize() → award() before the
+  // setLearning state update has re-rendered.
   useEffect(() => {
-    setLearning(loadLearning());
+    const loaded = loadLearning();
+    learningRef.current = loaded;
+    setLearning(loaded);
     try {
       const saved = JSON.parse(localStorage.getItem("codelens-sql-history") ?? "[]");
       if (Array.isArray(saved)) setSqlHistory(saved.filter((s) => typeof s === "string").slice(0, 10));
@@ -1822,6 +1827,11 @@ export default function Home() {
                 <TabsList className="flex h-9 min-w-0 flex-1 items-center gap-1 overflow-x-auto fc-scroll">
                   <TabsTrigger value="vars" className="shrink-0 px-2.5 text-[11px]" title="Variables">Vars</TabsTrigger>
                   <TabsTrigger value="console" className="shrink-0 px-2.5 text-[11px]" title="Console output">Output</TabsTrigger>
+                  {isSql && (
+                    <TabsTrigger value="sqllearn" className="shrink-0 px-2.5 text-[11px]" title="SQL learning lab — challenges, cheat sheet, query explainer">
+                      Learn
+                    </TabsTrigger>
+                  )}
                   <TabsTrigger value="memory" className="shrink-0 px-2.5 text-[11px]" title="Memory view">Memory</TabsTrigger>
                   <TabsTrigger value="stack" className="shrink-0 px-2.5 text-[11px]" title="Call stack">Stack</TabsTrigger>
                   <TabsTrigger value="tree" className="shrink-0 px-2.5 text-[11px]" title="Recursion tree">Tree</TabsTrigger>
@@ -1995,6 +2005,20 @@ export default function Home() {
                       </p>
                     )}
                   </div>
+                </TabsContent>
+
+                <TabsContent value="sqllearn" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <SqlLearnPanel
+                    currentSql={
+                      isSql && sqlRun ? sqlRun.steps[Math.min(stepIdx, sqlRun.steps.length - 1)]?.sql : undefined
+                    }
+                    solvedIds={learning.stats.sqlChallenges ?? []}
+                    onSolved={(id) => award([{ type: "sql-challenge", id }])}
+                    onLoad={(src) => {
+                      setCode(src);
+                      visualize(src, "sql");
+                    }}
+                  />
                 </TabsContent>
 
                 <TabsContent value="memory" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
