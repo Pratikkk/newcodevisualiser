@@ -26,6 +26,7 @@ import { QuizPanel } from "@/components/visualizer/QuizPanel";
 import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
+import { ChartsPanel } from "@/components/visualizer/ChartsPanel";
 import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
 import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
 import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
@@ -1818,16 +1819,17 @@ export default function Home() {
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
               <Tabs value={sideTab} onValueChange={setSideTab} className="flex min-h-0 flex-1 flex-col gap-3">
                 <div className="flex items-center gap-1.5">
-                <TabsList className="flex h-9 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto sm:grid sm:grid-cols-9 sm:overflow-visible">
-                  <TabsTrigger value="vars" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Variables">Vars</TabsTrigger>
-                  <TabsTrigger value="console" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Console output">Output</TabsTrigger>
-                  <TabsTrigger value="memory" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Memory view">Memory</TabsTrigger>
-                  <TabsTrigger value="stack" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Call stack">Stack</TabsTrigger>
-                  <TabsTrigger value="tree" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Recursion tree">Tree</TabsTrigger>
-                  <TabsTrigger value="complexity" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Time complexity">Big-O</TabsTrigger>
-                  <TabsTrigger value="quiz" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Quiz mode">Quiz</TabsTrigger>
-                  <TabsTrigger value="ai" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="AI tutor">AI Tutor</TabsTrigger>
-                  <TabsTrigger value="progress" className="shrink-0 px-0.5 text-[11px] sm:px-1" title="Learning progress">Progress</TabsTrigger>
+                <TabsList className="flex h-9 min-w-0 flex-1 items-center gap-1 overflow-x-auto fc-scroll">
+                  <TabsTrigger value="vars" className="shrink-0 px-2.5 text-[11px]" title="Variables">Vars</TabsTrigger>
+                  <TabsTrigger value="console" className="shrink-0 px-2.5 text-[11px]" title="Console output">Output</TabsTrigger>
+                  <TabsTrigger value="memory" className="shrink-0 px-2.5 text-[11px]" title="Memory view">Memory</TabsTrigger>
+                  <TabsTrigger value="stack" className="shrink-0 px-2.5 text-[11px]" title="Call stack">Stack</TabsTrigger>
+                  <TabsTrigger value="tree" className="shrink-0 px-2.5 text-[11px]" title="Recursion tree">Tree</TabsTrigger>
+                  <TabsTrigger value="complexity" className="shrink-0 px-2.5 text-[11px]" title="Time complexity">Big-O</TabsTrigger>
+                  <TabsTrigger value="charts" className="shrink-0 px-2.5 text-[11px]" title="Execution charts">Charts</TabsTrigger>
+                  <TabsTrigger value="quiz" className="shrink-0 px-2.5 text-[11px]" title="Quiz mode">Quiz</TabsTrigger>
+                  <TabsTrigger value="ai" className="shrink-0 px-2.5 text-[11px]" title="AI tutor">AI</TabsTrigger>
+                  <TabsTrigger value="progress" className="shrink-0 px-2.5 text-[11px]" title="Learning progress">Progress</TabsTrigger>
                 </TabsList>
                   <Button
                     variant="ghost"
@@ -2025,6 +2027,22 @@ export default function Home() {
                     code={vizCode}
                     language={language}
                     report={complexity}
+                  />
+                </TabsContent>
+
+                <TabsContent value="charts" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <ChartsPanel
+                    steps={steps}
+                    stepIdx={Math.min(stepIdx, steps.length - 1)}
+                    nodeKind={
+                      flow
+                        ? (id: string) => flow.nodes.get(id)?.kind
+                        : undefined
+                    }
+                    onJump={(i) => {
+                      stop();
+                      setStepIdx(i);
+                    }}
                   />
                 </TabsContent>
 

@@ -393,7 +393,8 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                 stroke={stroke}
                 strokeWidth={isActive ? 2.4 : isTrail ? 2 : 1.6}
                 markerEnd={marker}
-                strokeDasharray={dash}
+                strokeDasharray={isActive && !dash ? "8 6" : dash}
+                className={isActive ? "fc-edge-flow" : undefined}
               />
               {edge.label && lp && (
                 <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} className={edge.label === "true" ? "fill-emerald-600" : "fill-rose-500"}>
@@ -417,7 +418,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           const common = {
             id: `fc-node-${node.id}`,
             onClick: () => onSelect(node.id),
-            className: `cursor-pointer transition-all duration-200 ${active ? "fc-active" : ""}`,
+            className: `cursor-pointer transition-all duration-200 ${active ? "fc-active" : ""} ${visited ? "fc-node-pop" : ""}`,
             style: active ? { filter: "drop-shadow(0 0 6px rgba(5,150,105,0.55))" } : undefined,
           };
 

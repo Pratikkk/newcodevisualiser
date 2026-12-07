@@ -233,6 +233,97 @@
   animation: soft-pulse 2.6s ease-in-out infinite;
 }
 
+/* ---------------------------------------------------------------------------
+   Flowchart canvas animations
+--------------------------------------------------------------------------- */
+
+/* animated "marching ants" flow along the edge the execution is currently on */
+@keyframes edge-dash-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+.fc-edge-flow {
+  stroke-dasharray: 8 6;
+  animation: edge-dash-flow 0.7s linear infinite;
+}
+
+/* pop-in when a node enters the visited trail for the first time */
+@keyframes fc-node-pop {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.3;
+  }
+  60% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.fc-node-pop {
+  animation: fc-node-pop 0.32s ease-out;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* breathing glow on the active node (overrides the static drop-shadow) */
+@keyframes fc-active-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 5px rgba(5, 150, 105, 0.5));
+  }
+  50% {
+    filter: drop-shadow(0 0 11px rgba(5, 150, 105, 0.85));
+  }
+}
+.fc-active {
+  animation: fc-active-glow 1.6s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------------------
+   Charts panel animations
+--------------------------------------------------------------------------- */
+
+/* heatmap cells ease their color/opacity in as steps are taken */
+.chart-cell {
+  transition:
+    background-color 0.35s ease,
+    opacity 0.35s ease,
+    box-shadow 0.2s ease;
+}
+.chart-cell:hover:not(:disabled) {
+  box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.45);
+}
+
+/* frequency bars animate their width when the trace changes */
+.chart-bar {
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* pulsing "you are here" marker on sparkline / depth charts */
+@keyframes chart-marker-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.5);
+    opacity: 0.15;
+  }
+}
+.chart-marker {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.chart-marker-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-marker-pulse 1.4s ease-in-out infinite;
+}
+
 /* emerald selection color to match the app accent */
 ::selection {
   background: #a7f3d0;
