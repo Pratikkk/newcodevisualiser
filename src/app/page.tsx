@@ -31,6 +31,7 @@ import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
 import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
 import { SqlLearnPanel } from "@/components/visualizer/SqlLearnPanel";
 import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
+import { ThemeToggle } from "@/components/theme-toggle";
 import {
   applyEvents,
   getDailyChallenge,
@@ -178,23 +179,23 @@ function PaneRail({
   const ExpandIcon =
     side === "left" ? PanelLeftOpen : side === "right" ? PanelRightOpen : PanelTopOpen;
   return (
-    <div className="flex flex-row items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 shadow-sm xl:h-[calc(100vh-8.5rem)] xl:flex-col xl:items-center xl:gap-3 xl:px-0 xl:py-3">
+    <div className="flex flex-row items-center gap-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2 shadow-sm xl:h-[calc(100vh-8.5rem)] xl:flex-col xl:items-center xl:gap-3 xl:px-0 xl:py-3">
       <Button
         variant="ghost"
         size="icon"
-        className="h-8 w-8 shrink-0 text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700"
+        className="h-8 w-8 shrink-0 text-zinc-500 dark:text-zinc-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-300"
         onClick={onExpand}
         aria-label={`Expand ${label} pane`}
         title={`Expand ${label} pane`}
       >
         <ExpandIcon className="h-4 w-4" />
       </Button>
-      <span className="shrink-0 text-zinc-400" aria-hidden>
+      <span className="shrink-0 text-zinc-400 dark:text-zinc-500" aria-hidden>
         {icon}
       </span>
       <button
         onClick={onExpand}
-        className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 transition-colors hover:text-emerald-600 xl:rotate-180 xl:[writing-mode:vertical-rl]"
+        className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 dark:text-zinc-500 transition-colors hover:text-emerald-600 dark:hover:text-emerald-400 xl:rotate-180 xl:[writing-mode:vertical-rl]"
         aria-label={`Expand ${label} pane`}
         title={`Expand ${label} pane`}
       >
@@ -1012,34 +1013,35 @@ export default function Home() {
   const paneGridClass = focusMode ? "" : PANE_GRID[paneKey];
 
   return (
-    <div className="min-h-screen flex flex-col bg-zinc-50">
+    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
       {/* header */}
-      <header className="sticky top-0 z-20 border-b border-zinc-200 bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/70">
+      <header className="sticky top-0 z-20 border-b border-zinc-200 dark:border-zinc-800 bg-white/90 backdrop-blur supports-[backdrop-filter]:bg-white/70 dark:bg-zinc-950/90 dark:supports-[backdrop-filter]:bg-zinc-950/70">
         <div className="mx-auto flex h-14 w-full max-w-[1680px] items-center gap-3 px-4">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-sm">
             <Workflow className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold text-zinc-900">Code Visualizer</h1>
-            <p className="hidden truncate text-xs text-zinc-500 sm:block">
+            <h1 className="truncate text-base font-semibold text-zinc-900 dark:text-zinc-50">Code Visualizer</h1>
+            <p className="hidden truncate text-xs text-zinc-500 dark:text-zinc-400 sm:block">
               Watch JavaScript, Python, C++, Java, Go, Ruby and SQL execute step by step — flowcharts for code, live tables for databases
             </p>
           </div>
-          <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500">
-            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">←</kbd>
+          <div className="ml-auto flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">←</kbd>
             <span className="hidden md:inline">/</span>
-            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">→</kbd>
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">→</kbd>
             <span className="hidden md:inline">step</span>
-            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">space</kbd>
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">space</kbd>
             <span className="hidden md:inline">play</span>
-            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">⌘↵</kbd>
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">⌘↵</kbd>
             <span className="hidden md:inline">run</span>
-            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono md:inline">?</kbd>
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">?</kbd>
             <span className="hidden md:inline">help</span>
+            <ThemeToggle />
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 text-zinc-500 hover:text-zinc-800"
+              className="h-8 w-8 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
               onClick={() => setShortcutsOpen(true)}
               aria-label="Show keyboard shortcuts"
               title="Keyboard shortcuts"
@@ -1065,20 +1067,20 @@ export default function Home() {
             className={
               focusMode
                 ? "hidden"
-                : "flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]"
+                : "flex flex-col border-zinc-200 dark:border-zinc-800 shadow-sm xl:h-[calc(100vh-8.5rem)]"
             }
           >
             <CardHeader className="px-4 pt-4 pb-2">
               <div className="flex items-center gap-2">
-                <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
-                  <Code2 className="h-4 w-4 text-emerald-600" />
+                <CardTitle className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-200">
+                  <Code2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   Your code
                 </CardTitle>
                 <div className="ml-auto flex items-center gap-0.5">
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                     onClick={copyCode}
                     disabled={!code.trim()}
                     aria-label="Copy code to clipboard"
@@ -1089,7 +1091,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                     onClick={downloadCode}
                     disabled={!code.trim()}
                     aria-label="Download code as a file"
@@ -1100,7 +1102,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                     onClick={clearEditor}
                     disabled={!code.trim()}
                     aria-label="Clear the editor"
@@ -1111,7 +1113,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                    className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                     onClick={() => setLeftCollapsed(true)}
                     aria-label="Collapse the code pane"
                     title="Collapse code pane"
@@ -1151,7 +1153,7 @@ export default function Home() {
                   variant="outline"
                   size="sm"
                   onClick={autoDetectLanguage}
-                  className="col-span-2 h-9 w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                  className="col-span-2 h-9 w-full border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-800 dark:hover:text-emerald-300"
                   aria-label="Auto-detect language from the code"
                   title="Auto-detect the language of your code"
                 >
@@ -1179,7 +1181,7 @@ export default function Home() {
               </div>
 
               {result?.parseError && (
-                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 p-3 text-sm text-rose-700 dark:text-rose-300">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
                     <strong>Line {result.parseError.line}:</strong> {result.parseError.message}
@@ -1188,7 +1190,7 @@ export default function Home() {
               )}
 
               {analyzeError && (
-                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-700">
+                <div className="flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{analyzeError}</span>
                 </div>
@@ -1213,7 +1215,7 @@ export default function Home() {
                     ? "Visualize"
                     : "Visualize with AI"}
               </Button>
-              <p className="text-center text-xs text-zinc-400">{LANG_HINTS[language]}</p>
+              <p className="text-center text-xs text-zinc-400 dark:text-zinc-500">{LANG_HINTS[language]}</p>
             </CardContent>
           </Card>
           )}
@@ -1228,30 +1230,30 @@ export default function Home() {
             />
           ) : (
           <Card
-            className={`${focusMode ? "mx-auto w-full max-w-[1200px]" : ""} flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]`}
+            className={`${focusMode ? "mx-auto w-full max-w-[1200px]" : ""} flex flex-col border-zinc-200 dark:border-zinc-800 shadow-sm xl:h-[calc(100vh-8.5rem)]`}
           >
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2">
-              <CardTitle className="flex items-center gap-2 text-sm text-zinc-700">
-                <Workflow className="h-4 w-4 text-emerald-600" />
+              <CardTitle className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-200">
+                <Workflow className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 {isSql ? "Database visualizer" : "Execution flow"}
               </CardTitle>
               <div className="flex items-center gap-3">
                 {!isSql && (
-                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 2xl:flex">
+                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400 2xl:flex">
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white" /> step
+                    <span className="inline-block h-3 w-4 rounded-sm border border-zinc-400 bg-white dark:border-zinc-600 dark:bg-zinc-800" /> step
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-3 rotate-45 border border-amber-500 bg-amber-50" /> decision
+                    <span className="inline-block h-3 w-3 rotate-45 border border-amber-500 bg-amber-50 dark:bg-amber-950/40" /> decision
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-4 -skew-x-12 rounded-sm border border-emerald-500 bg-emerald-50" /> output
+                    <span className="inline-block h-3 w-4 -skew-x-12 rounded-sm border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40" /> output
                   </span>
                   <span className="flex items-center gap-1">
                     <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-amber-500" /> loop
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-4 rounded-full bg-emerald-300" /> trail
+                    <span className="inline-block h-3 w-4 rounded-full bg-emerald-300 dark:bg-emerald-700" /> trail
                   </span>
                   <span className="flex items-center gap-1">
                     <span className="inline-block rounded-full bg-slate-600 px-1.5 text-[9px] font-bold leading-4 text-slate-100">7</span> value
@@ -1259,24 +1261,24 @@ export default function Home() {
                 </div>
                 )}
                 {isSql && (
-                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 2xl:flex">
+                <div className="hidden items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400 2xl:flex">
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-3 rounded-sm bg-emerald-200" /> added
+                    <span className="inline-block h-3 w-3 rounded-sm bg-emerald-200 dark:bg-emerald-800" /> added
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-3 rounded-sm bg-amber-200" /> updated
+                    <span className="inline-block h-3 w-3 rounded-sm bg-amber-200 dark:bg-amber-800" /> updated
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-3 rounded-sm bg-rose-200" /> deleted
+                    <span className="inline-block h-3 w-3 rounded-sm bg-rose-200 dark:bg-rose-800" /> deleted
                   </span>
                 </div>
                 )}
-                <div className="flex shrink-0 flex-wrap items-center gap-1 border-l border-zinc-200 pl-3">
+                <div className="flex shrink-0 flex-wrap items-center gap-1 border-l border-zinc-200 dark:border-zinc-800 pl-3">
                   {!focusMode && (
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                      className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                       onClick={() => setCenterCollapsed(true)}
                       aria-label="Collapse the visualization pane"
                       title="Collapse visualization pane"
@@ -1287,7 +1289,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className={`h-8 w-8 ${focusMode ? "text-emerald-600" : "text-zinc-500"} hover:text-emerald-700`}
+                    className={`h-8 w-8 ${focusMode ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-500 dark:text-zinc-400"} hover:text-emerald-700 dark:hover:text-emerald-300`}
                     onClick={() => setFocusMode((v) => !v)}
                     aria-pressed={focusMode}
                     aria-label="Toggle focus mode"
@@ -1297,12 +1299,12 @@ export default function Home() {
                   </Button>
                   <button
                     onClick={() => setSideTab("progress")}
-                    className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-emerald-700"
+                    className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-zinc-600 dark:text-zinc-300 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-emerald-700 dark:hover:text-emerald-300"
                     aria-label="Open learning progress"
                     title={`Learning progress — level ${levelForXp(learning.xp).level} (${levelForXp(learning.xp).title}), ${learning.streakDays}-day streak`}
                   >
                     <Flame
-                      className={`h-3.5 w-3.5 ${learning.streakDays > 0 ? "text-amber-500" : "text-zinc-400"}`}
+                      className={`h-3.5 w-3.5 ${learning.streakDays > 0 ? "text-amber-500" : "text-zinc-400 dark:text-zinc-500 dark:text-zinc-400"}`}
                       aria-hidden
                     />
                     <span className="font-mono">LVL {levelForXp(learning.xp).level}</span>
@@ -1310,7 +1312,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                    className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                     onClick={copyShareLink}
                     aria-label="Copy share link"
                     title="Copy a link that reopens this exact program"
@@ -1320,7 +1322,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                    className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                     onClick={exportReport}
                     disabled={steps.length === 0}
                     aria-label="Export execution report as Markdown"
@@ -1332,7 +1334,7 @@ export default function Home() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 shrink-0 gap-1.5 border-emerald-200 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                      className="h-8 shrink-0 gap-1.5 border-emerald-200 dark:border-emerald-900 px-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-800 dark:hover:text-emerald-300"
                       onClick={() => setSideTab("sqllearn")}
                       aria-label="Open the SQL Learn tab — challenges, cheat sheet and query explainer"
                       title="SQL Learn — challenges, cheat sheet, query explainer"
@@ -1345,7 +1347,7 @@ export default function Home() {
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                      className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                       onClick={() => setSchemaOpen(true)}
                       aria-label="Open schema designer"
                       title="Schema designer — generate sample data from CREATE TABLE DDL"
@@ -1359,7 +1361,7 @@ export default function Home() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                          className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                           aria-label="Query history"
                           title="Query history — reload a previously run SQL script"
                         >
@@ -1367,10 +1369,10 @@ export default function Home() {
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent align="end" className="w-80 p-2">
-                        <div className="flex items-center gap-2 px-1 pb-1.5 text-xs font-semibold text-zinc-700">
-                          <Clock className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+                        <div className="flex items-center gap-2 px-1 pb-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+                          <Clock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
                           Query history
-                          <span className="ml-auto text-[10px] font-normal text-zinc-400">
+                          <span className="ml-auto text-[10px] font-normal text-zinc-400 dark:text-zinc-500">
                             last {sqlHistory.length} run{sqlHistory.length === 1 ? "" : "s"}
                           </span>
                         </div>
@@ -1385,13 +1387,13 @@ export default function Home() {
                                     setCode(s);
                                     toast({ title: `Loaded from history`, description: "Script is in the editor — hit Visualize to run it." });
                                   }}
-                                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-emerald-50"
+                                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                                   aria-label={`Load history entry ${i + 1} into the editor`}
                                   title={s}
                                 >
-                                  <span className="w-4 shrink-0 font-mono text-[10px] text-zinc-400">{i + 1}</span>
-                                  <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-700">{firstLine}</code>
-                                  <span className="shrink-0 text-[10px] text-zinc-400">
+                                  <span className="w-4 shrink-0 font-mono text-[10px] text-zinc-400 dark:text-zinc-500">{i + 1}</span>
+                                  <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-700 dark:text-zinc-200">{firstLine}</code>
+                                  <span className="shrink-0 text-[10px] text-zinc-400 dark:text-zinc-500">
                                     {lineCount} line{lineCount === 1 ? "" : "s"}
                                   </span>
                                 </button>
@@ -1407,7 +1409,7 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 text-zinc-500 hover:text-emerald-700"
+                        className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                         aria-label="Execution insights"
                         title="Execution insights"
                       >
@@ -1415,57 +1417,57 @@ export default function Home() {
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent align="end" className="w-72">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-zinc-700">
-                        <Layers className="h-4 w-4 text-emerald-600" />
+                      <div className="flex items-center gap-2 text-sm font-semibold text-zinc-700 dark:text-zinc-200">
+                        <Layers className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                         Execution insights
                       </div>
                       {steps.length === 0 ? (
-                        <p className="mt-2 text-sm text-zinc-400">
+                        <p className="mt-2 text-sm text-zinc-400 dark:text-zinc-500">
                           Visualize a program to see step counts, output stats and the hottest lines.
                         </p>
                       ) : (
                         <>
                           {complexity.estimate && (
-                            <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5">
+                            <div className="mt-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 p-2.5">
                               <div className="flex items-center gap-2">
-                                <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                                <span className="font-mono text-sm font-bold text-emerald-800">{complexity.estimate}</span>
-                                <span className="text-[11px] font-medium text-emerald-700">estimated time</span>
+                                <Gauge className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                <span className="font-mono text-sm font-bold text-emerald-800 dark:text-emerald-300">{complexity.estimate}</span>
+                                <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">estimated time</span>
                               </div>
-                              <p className="mt-1 text-[11px] leading-snug text-emerald-800/80">{complexity.basis}.</p>
+                              <p className="mt-1 text-[11px] leading-snug text-emerald-800 dark:text-emerald-300/80">{complexity.basis}.</p>
                               {complexity.recursion && (
-                                <p className="mt-0.5 text-[11px] leading-snug text-emerald-800/80">
+                                <p className="mt-0.5 text-[11px] leading-snug text-emerald-800 dark:text-emerald-300/80">
                                   Recursion: {complexity.recursion}.
                                 </p>
                               )}
                             </div>
                           )}
                           <div className="mt-3 grid grid-cols-2 gap-2">
-                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.total}</div>
-                              <div className="text-[11px] text-zinc-500">steps</div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 dark:border-zinc-800/70 dark:bg-zinc-800/50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{insights.total}</div>
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">steps</div>
                             </div>
-                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.outputs}</div>
-                              <div className="text-[11px] text-zinc-500">output lines</div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 dark:border-zinc-800/70 dark:bg-zinc-800/50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{insights.outputs}</div>
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">output lines</div>
                             </div>
-                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.uniqueLines}</div>
-                              <div className="text-[11px] text-zinc-500">lines executed</div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 dark:border-zinc-800/70 dark:bg-zinc-800/50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{insights.uniqueLines}</div>
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">lines executed</div>
                             </div>
-                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-                              <div className="font-mono text-lg font-semibold text-zinc-800">{insights.calls}</div>
-                              <div className="text-[11px] text-zinc-500">function calls</div>
+                            <div className="rounded-lg border border-zinc-100 bg-zinc-50 dark:border-zinc-800/70 dark:bg-zinc-800/50 p-2 text-center">
+                              <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{insights.calls}</div>
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">function calls</div>
                             </div>
                           </div>
                           {insights.hot.length > 0 && (
                             <div className="mt-3">
-                              <p className="mb-1.5 text-xs font-medium text-zinc-500">Hottest lines</p>
+                              <p className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">Hottest lines</p>
                               <ul className="space-y-1.5">
                                 {insights.hot.map(([line, hits]) => (
                                   <li
                                     key={line}
-                                    className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-emerald-50"
+                                    className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                                     onClick={() => {
                                       const idx = steps.findIndex((st) => st.line === line);
                                       if (idx >= 0) {
@@ -1475,14 +1477,14 @@ export default function Home() {
                                     }}
                                     title={`Jump to first step on line ${line}`}
                                   >
-                                    <span className="w-10 shrink-0 font-mono text-zinc-500">L{line}</span>
-                                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                                    <span className="w-10 shrink-0 font-mono text-zinc-500 dark:text-zinc-400">L{line}</span>
+                                    <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
                                       <div
                                         className="h-full rounded-full bg-emerald-500"
                                         style={{ width: `${Math.max((hits / insights.maxHits) * 100, 6)}%` }}
                                       />
                                     </div>
-                                    <span className="w-8 shrink-0 text-right font-mono text-zinc-400">{hits}×</span>
+                                    <span className="w-8 shrink-0 text-right font-mono text-zinc-400 dark:text-zinc-500">{hits}×</span>
                                   </li>
                                 ))}
                               </ul>
@@ -1498,26 +1500,26 @@ export default function Home() {
             <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
               {analyzing ? (
                 <div
-                  className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-zinc-200 bg-white"
+                  className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
                   aria-live="polite"
                   aria-busy="true"
                 >
-                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
                     <Loader2 className="h-7 w-7 animate-spin" />
                   </div>
-                  <p className="text-sm font-medium text-zinc-600">
+                  <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
                     Analyzing your {langLabel(language)}…
                   </p>
                   <div className="w-full max-w-sm space-y-2.5" aria-hidden="true">
-                    <div className="h-3 w-3/4 animate-pulse rounded-full bg-zinc-200" />
-                    <div className="h-3 w-full animate-pulse rounded-full bg-zinc-100" />
-                    <div className="h-3 w-2/3 animate-pulse rounded-full bg-zinc-100" />
-                    <div className="h-3 w-1/2 animate-pulse rounded-full bg-zinc-200" />
+                    <div className="h-3 w-3/4 animate-pulse rounded-full bg-zinc-200 dark:bg-zinc-700" />
+                    <div className="h-3 w-full animate-pulse rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                    <div className="h-3 w-2/3 animate-pulse rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                    <div className="h-3 w-1/2 animate-pulse rounded-full bg-zinc-200 dark:bg-zinc-700" />
                   </div>
                 </div>
               ) : (flow || isSql) && steps.length > 0 ? (
                 <>
-                  <div className="min-h-[420px] flex-1 overflow-hidden rounded-lg border border-zinc-200 bg-white xl:h-auto">
+                  <div className="min-h-[420px] flex-1 overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 xl:h-auto">
                     {isSql && sqlRun ? (
                       <SqlTablesView
                         run={sqlRun}
@@ -1543,8 +1545,8 @@ export default function Home() {
                   <div
                     className={`rounded-lg border px-3 py-2 text-sm ${
                       currentStep?.error
-                        ? "border-rose-300 bg-rose-50 text-rose-700"
-                        : "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        ? "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+                        : "border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300"
                     }`}
                     role="status"
                     aria-live="polite"
@@ -1553,11 +1555,11 @@ export default function Home() {
                       <span className="font-medium">Runtime error: {currentStep.error}</span>
                     ) : (
                       <span className="flex items-center gap-2">
-                        <MousePointerClick className="h-4 w-4 shrink-0 text-emerald-600" />
+                        <MousePointerClick className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                         <code key={stepIdx} className="strip-in truncate font-mono font-medium">{currentStep?.desc ?? "Ready"}</code>
                         {pausedByBreakpoint && !playing && (
                           <span
-                            className="flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
                             role="status"
                           >
                             <CircleDot className="h-3 w-3" />
@@ -1574,7 +1576,7 @@ export default function Home() {
                           </span>
                         )}
                         {currentStep && currentStep.line > 0 && (
-                          <span className="ml-auto shrink-0 text-xs text-emerald-600/70">line {currentStep.line}</span>
+                          <span className="ml-auto shrink-0 text-xs text-emerald-600 dark:text-emerald-400/70">line {currentStep.line}</span>
                         )}
                       </span>
                     )}
@@ -1668,7 +1670,7 @@ export default function Home() {
                             setStepIdx(i);
                           }}
                         />
-                        <span className="w-20 shrink-0 text-center font-mono text-xs text-zinc-500">
+                        <span className="w-20 shrink-0 text-center font-mono text-xs text-zinc-500 dark:text-zinc-400">
                           {Math.min(stepIdx, steps.length - 1)}/{steps.length - 1}
                         </span>
                       </div>
@@ -1747,8 +1749,8 @@ export default function Home() {
                         <span className="ml-1.5 hidden sm:inline">Predict</span>
                       </Button>
                       {predictMode && (predScore.correct > 0 || predScore.wrong > 0) && (
-                        <div className="flex items-center gap-1.5 text-xs text-zinc-500" aria-label="Prediction score">
-                          <span className="flex items-center gap-0.5 text-emerald-600">
+                        <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400" aria-label="Prediction score">
+                          <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
                             <Check className="h-3.5 w-3.5" />
                             {predScore.correct}
                           </span>
@@ -1757,7 +1759,7 @@ export default function Home() {
                             {predScore.wrong}
                           </span>
                           {predScore.streak >= 2 && (
-                            <span className="flex items-center gap-0.5 text-amber-600">
+                            <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                               <Flame className="h-3.5 w-3.5" />
                               {predScore.streak}
                             </span>
@@ -1768,8 +1770,8 @@ export default function Home() {
                   </div>
                 </>
               ) : (
-                <div className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 px-6 py-8 text-center">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-600 shadow-inner">
+                <div className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-900/40 px-6 py-8 text-center">
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 shadow-inner">
                     {isSql ? (
                       <Table2 className="h-8 w-8" />
                     ) : (
@@ -1777,10 +1779,10 @@ export default function Home() {
                     )}
                   </div>
                   <div className="max-w-md">
-                    <h2 className="text-base font-semibold text-zinc-700">
+                    <h2 className="text-base font-semibold text-zinc-700 dark:text-zinc-200">
                       {isSql ? "Your database canvas awaits" : "Nothing on the canvas yet"}
                     </h2>
-                    <p className="mt-1 text-sm leading-relaxed text-zinc-500">
+                    <p className="mt-1 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
                       {isSql
                         ? "Run a query to watch rows appear, change and disappear table by table — with every step explained."
                         : "Visualize your code to get a step-by-step flowchart with live variables, memory, call stack and console output."}
@@ -1808,13 +1810,13 @@ export default function Home() {
                       </Button>
                     )}
                   </div>
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs text-zinc-400 dark:text-zinc-500">
                     Tip: press{" "}
-                    <kbd className="rounded border border-zinc-300 bg-white px-1 py-0.5 font-mono">
+                    <kbd className="rounded border border-zinc-300 bg-white dark:border-zinc-600 dark:bg-zinc-800 px-1 py-0.5 font-mono">
                       Ctrl/⌘ + Enter
                     </kbd>{" "}
                     to visualize, or{" "}
-                    <kbd className="rounded border border-zinc-300 bg-white px-1 py-0.5 font-mono">?</kbd>{" "}
+                    <kbd className="rounded border border-zinc-300 bg-white dark:border-zinc-600 dark:bg-zinc-800 px-1 py-0.5 font-mono">?</kbd>{" "}
                     for shortcuts
                   </p>
                 </div>
@@ -1846,7 +1848,7 @@ export default function Home() {
             className={
               focusMode
                 ? "hidden"
-                : "flex flex-col border-zinc-200 shadow-sm xl:h-[calc(100vh-8.5rem)]"
+                : "flex flex-col border-zinc-200 dark:border-zinc-800 shadow-sm xl:h-[calc(100vh-8.5rem)]"
             }
           >
             <CardContent className="flex min-h-0 flex-1 flex-col px-4 py-4">
@@ -1865,7 +1867,7 @@ export default function Home() {
                       {learnUnseen && (
                         <span
                           aria-hidden
-                          className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white"
+                          className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900"
                         />
                       )}
                     </TabsTrigger>
@@ -1882,7 +1884,7 @@ export default function Home() {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 shrink-0 text-zinc-500 hover:text-emerald-700"
+                    className="h-8 w-8 shrink-0 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                     onClick={() => setRightCollapsed(true)}
                     aria-label="Collapse the inspector pane"
                     title="Collapse inspector pane"
@@ -1892,14 +1894,14 @@ export default function Home() {
                 </div>
 
                 <TabsContent value="vars" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
-                  <div className="max-h-[300px] min-h-[200px] w-full overflow-y-auto rounded-lg border border-zinc-200 xl:max-h-none xl:h-full fc-scroll">
+                  <div className="max-h-[300px] min-h-[200px] w-full overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-800 xl:max-h-none xl:h-full fc-scroll">
                     {currentStep && currentStep.vars.length > 0 ? (
-                      <ul className="divide-y divide-zinc-100">
+                      <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
                         {currentStep.vars.map((v) => (
                           <li
                             key={`${v.scope}-${v.name}`}
                             className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
-                              changedNames.has(v.name) ? "bg-amber-50" : ""
+                              changedNames.has(v.name) ? "bg-amber-50 dark:bg-amber-950/40" : ""
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2">
@@ -1916,8 +1918,8 @@ export default function Home() {
                               <span
                                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                                   v.scope === "global"
-                                    ? "bg-zinc-100 text-zinc-500"
-                                    : "bg-emerald-100 text-emerald-700"
+                                    ? "bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400"
+                                    : "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300"
                                 }`}
                               >
                                 {v.scope === "global" ? "global" : v.scope}
@@ -1927,8 +1929,8 @@ export default function Home() {
                               key={`${v.scope}-${v.name}-val-${stepIdx}`}
                               className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-sm ${
                                 changedNames.has(v.name)
-                                  ? "bg-amber-200/70 text-amber-900 var-change"
-                                  : "bg-zinc-100 text-zinc-600"
+                                  ? "bg-amber-200/70 dark:bg-amber-800/60 text-amber-900 dark:text-amber-200 var-change"
+                                  : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
                               }`}
                             >
                               {v.value}
@@ -1937,7 +1939,7 @@ export default function Home() {
                         ))}
                       </ul>
                     ) : (
-                      <p className="p-4 text-sm text-zinc-400">No variables yet. Step through the code to see state.</p>
+                      <p className="p-4 text-sm text-zinc-400 dark:text-zinc-500">No variables yet. Step through the code to see state.</p>
                     )}
                   </div>
                 </TabsContent>
@@ -1947,9 +1949,9 @@ export default function Home() {
                   className="mt-0 flex min-h-0 flex-1 flex-col gap-2 data-[state=inactive]:hidden"
                 >
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium text-zinc-500">Console</span>
+                    <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">Console</span>
                     <span
-                      className="rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500"
+                      className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 dark:text-zinc-400"
                       aria-label="Output lines so far"
                     >
                       {outputsSoFar.length} line{outputsSoFar.length === 1 ? "" : "s"}
@@ -1958,7 +1960,7 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                         onClick={() => jumpOutput(-1)}
                         disabled={!hasPrevOutput}
                         aria-label="Jump to previous output line"
@@ -1969,7 +1971,7 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                         onClick={() => jumpOutput(1)}
                         disabled={!hasNextOutput}
                         aria-label="Jump to next output line"
@@ -1980,7 +1982,7 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                         onClick={copyOutput}
                         disabled={outputsSoFar.length === 0}
                         aria-label="Copy console output"
@@ -1991,7 +1993,7 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-zinc-400 hover:text-zinc-700"
+                        className="h-7 w-7 text-zinc-400 dark:text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200"
                         onClick={downloadOutput}
                         disabled={outputsSoFar.length === 0}
                         aria-label="Download console output"
@@ -2002,7 +2004,7 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className={`h-7 w-7 ${wrapOutput ? "text-emerald-600" : "text-zinc-400"} hover:text-emerald-700`}
+                        className={`h-7 w-7 ${wrapOutput ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-400 dark:text-zinc-500 dark:text-zinc-400"} hover:text-emerald-700 dark:hover:text-emerald-300`}
                         onClick={() => setWrapOutput((w) => !w)}
                         aria-pressed={wrapOutput}
                         aria-label="Toggle line wrapping"
@@ -2029,7 +2031,7 @@ export default function Home() {
                             i === outputsSoFar.length - 1 ? "strip-in" : ""
                           } ${wrapOutput ? "" : "whitespace-nowrap"}`}
                         >
-                          <span className="select-none text-zinc-600">{i + 1}.</span>
+                          <span className="select-none text-zinc-600 dark:text-zinc-300">{i + 1}.</span>
                           <span
                             className={`${wrapOutput ? "whitespace-pre-wrap" : "whitespace-pre"} text-emerald-400`}
                           >
@@ -2038,7 +2040,7 @@ export default function Home() {
                         </div>
                       ))
                     ) : (
-                      <p className="text-sm text-zinc-500">
+                      <p className="text-sm text-zinc-500 dark:text-zinc-400">
                         console.log output will appear here as the program runs...
                       </p>
                     )}
@@ -2167,7 +2169,7 @@ export default function Home() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Keyboard className="h-4 w-4 text-emerald-600" />
+              <Keyboard className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               Keyboard shortcuts
             </DialogTitle>
             <DialogDescription>Control playback without leaving the keyboard.</DialogDescription>
@@ -2176,10 +2178,10 @@ export default function Home() {
             {SHORTCUTS.map((s) => (
               <li
                 key={s.keys}
-                className="flex items-center justify-between gap-3 rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2"
+                className="flex items-center justify-between gap-3 rounded-lg border border-zinc-100 bg-zinc-50 dark:border-zinc-800/70 dark:bg-zinc-900/40 px-3 py-2"
               >
-                <span className="text-zinc-600">{s.label}</span>
-                <kbd className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 font-mono text-xs text-zinc-600">
+                <span className="text-zinc-600 dark:text-zinc-300">{s.label}</span>
+                <kbd className="rounded border border-zinc-300 bg-white dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-600 dark:text-zinc-300">
                   {s.keys}
                 </kbd>
               </li>
@@ -2206,8 +2208,8 @@ export default function Home() {
       )}
 
       {/* sticky footer */}
-      <footer className="mt-auto border-t border-zinc-200 bg-white">
-        <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400">
+      <footer className="mt-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+        <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400 dark:text-zinc-500">
           <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
           <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python, C++ &amp; friends are simulated by AI before visualizing.</span>
         </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTheme } from "next-themes";
 import { useReducedMotion } from "framer-motion";
 import { Minus, Plus, Scan } from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
@@ -52,56 +53,128 @@ function wrapLabel(label: string, maxChars: number): string[] {
   return lines.slice(0, 4);
 }
 
-function nodeFill(kind: string, active: boolean, visited: boolean): { fill: string; stroke: string; text: string } {
+interface NodeColor {
+  fill: string;
+  stroke: string;
+  text: string;
+}
+
+// SVG node colors are applied as attributes, so Tailwind dark: classes can't
+// be used directly — instead keep light/dark tables and pick one from the
+// resolved theme (SSR renders the light palette first to avoid flicker).
+const NODE_COLORS: Record<
+  "light" | "dark",
+  {
+    active: Record<string, NodeColor>;
+    visited: Record<string, NodeColor>;
+    idle: Record<string, NodeColor>;
+  }
+> = {
+  light: {
+    active: {
+      decision: { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" },
+      io: { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" },
+      return: { fill: "#ffe4e6", stroke: "#e11d48", text: "#881337" },
+      break: { fill: "#ffedd5", stroke: "#ea580c", text: "#9a3412" },
+      startEnd: { fill: "#334155", stroke: "#0f172a", text: "#ffffff" },
+      default: { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" },
+    },
+    visited: {
+      decision: { fill: "#fffbeb", stroke: "#f59e0b", text: "#b45309" },
+      io: { fill: "#ecfdf5", stroke: "#10b981", text: "#047857" },
+      return: { fill: "#fff1f2", stroke: "#fb7185", text: "#9f1239" },
+      startEnd: { fill: "#475569", stroke: "#1e293b", text: "#ffffff" },
+      default: { fill: "#f0fdf4", stroke: "#6ee7b7", text: "#065f46" },
+    },
+    idle: {
+      decision: { fill: "#fffbeb", stroke: "#d6d3d1", text: "#78716c" },
+      io: { fill: "#f7fee7", stroke: "#d6d3d1", text: "#78716c" },
+      return: { fill: "#fff1f2", stroke: "#d6d3d1", text: "#78716c" },
+      break: { fill: "#fff7ed", stroke: "#d6d3d1", text: "#78716c" },
+      start: { fill: "#1e293b", stroke: "#0f172a", text: "#e2e8f0" },
+      end: { fill: "#475569", stroke: "#334155", text: "#e2e8f0" },
+      default: { fill: "#ffffff", stroke: "#d6d3d1", text: "#57534e" },
+    },
+  },
+  dark: {
+    active: {
+      decision: { fill: "#451a03", stroke: "#f59e0b", text: "#fcd34d" },
+      io: { fill: "#022c22", stroke: "#10b981", text: "#6ee7b7" },
+      return: { fill: "#4c0519", stroke: "#f43f5e", text: "#fda4af" },
+      break: { fill: "#431407", stroke: "#f97316", text: "#fdba74" },
+      startEnd: { fill: "#1e293b", stroke: "#64748b", text: "#f8fafc" },
+      default: { fill: "#022c22", stroke: "#10b981", text: "#6ee7b7" },
+    },
+    visited: {
+      decision: { fill: "#451a03", stroke: "#f59e0b", text: "#fbbf24" },
+      io: { fill: "#022c22", stroke: "#10b981", text: "#34d399" },
+      return: { fill: "#4c0519", stroke: "#fb7185", text: "#fda4af" },
+      startEnd: { fill: "#334155", stroke: "#64748b", text: "#f8fafc" },
+      default: { fill: "#022c22", stroke: "#34d399", text: "#6ee7b7" },
+    },
+    idle: {
+      decision: { fill: "#451a03", stroke: "#52525b", text: "#a1a1aa" },
+      io: { fill: "#1a2e05", stroke: "#52525b", text: "#a1a1aa" },
+      return: { fill: "#4c0519", stroke: "#52525b", text: "#a1a1aa" },
+      break: { fill: "#431407", stroke: "#52525b", text: "#a1a1aa" },
+      start: { fill: "#1e293b", stroke: "#64748b", text: "#f8fafc" },
+      end: { fill: "#334155", stroke: "#64748b", text: "#f8fafc" },
+      default: { fill: "#27272a", stroke: "#52525b", text: "#d4d4d8" },
+    },
+  },
+};
+
+function nodeFill(kind: string, active: boolean, visited: boolean, dark: boolean): NodeColor {
+  const palette = dark ? NODE_COLORS.dark : NODE_COLORS.light;
   if (active) {
     switch (kind) {
       case "decision":
-        return { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" };
+        return palette.active.decision;
       case "io":
-        return { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" };
+        return palette.active.io;
       case "return":
-        return { fill: "#ffe4e6", stroke: "#e11d48", text: "#881337" };
+        return palette.active.return;
       case "break":
       case "continue":
-        return { fill: "#ffedd5", stroke: "#ea580c", text: "#9a3412" };
+        return palette.active.break;
       case "start":
       case "end":
-        return { fill: "#334155", stroke: "#0f172a", text: "#ffffff" };
+        return palette.active.startEnd;
       default:
-        return { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" };
+        return palette.active.default;
     }
   }
   if (visited) {
     switch (kind) {
       case "decision":
-        return { fill: "#fffbeb", stroke: "#f59e0b", text: "#b45309" };
+        return palette.visited.decision;
       case "io":
-        return { fill: "#ecfdf5", stroke: "#10b981", text: "#047857" };
+        return palette.visited.io;
       case "return":
-        return { fill: "#fff1f2", stroke: "#fb7185", text: "#9f1239" };
+        return palette.visited.return;
       case "start":
       case "end":
-        return { fill: "#475569", stroke: "#1e293b", text: "#ffffff" };
+        return palette.visited.startEnd;
       default:
-        return { fill: "#f0fdf4", stroke: "#6ee7b7", text: "#065f46" };
+        return palette.visited.default;
     }
   }
   switch (kind) {
     case "decision":
-      return { fill: "#fffbeb", stroke: "#d6d3d1", text: "#78716c" };
+      return palette.idle.decision;
     case "io":
-      return { fill: "#f7fee7", stroke: "#d6d3d1", text: "#78716c" };
+      return palette.idle.io;
     case "return":
-      return { fill: "#fff1f2", stroke: "#d6d3d1", text: "#78716c" };
+      return palette.idle.return;
     case "break":
     case "continue":
-      return { fill: "#fff7ed", stroke: "#d6d3d1", text: "#78716c" };
+      return palette.idle.break;
     case "start":
-      return { fill: "#1e293b", stroke: "#0f172a", text: "#e2e8f0" };
+      return palette.idle.start;
     case "end":
-      return { fill: "#475569", stroke: "#334155", text: "#e2e8f0" };
+      return palette.idle.end;
     default:
-      return { fill: "#ffffff", stroke: "#d6d3d1", text: "#57534e" };
+      return palette.idle.default;
   }
 }
 
@@ -145,19 +218,31 @@ export function edgeGeometry(edge: { kind: string }, from: Geom, to: Geom): { d:
   }
 }
 
-function badgeColors(tone: NodeBadge["tone"]): { fill: string; stroke: string; text: string } {
-  switch (tone) {
-    case "true":
-      return { fill: "#d1fae5", stroke: "#059669", text: "#065f46" };
-    case "false":
-      return { fill: "#ffe4e6", stroke: "#e11d48", text: "#9f1239" };
-    case "count":
-      return { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" };
-    case "out":
-      return { fill: "#047857", stroke: "#047857", text: "#ecfdf5" };
-    case "value":
-      return { fill: "#334155", stroke: "#334155", text: "#e2e8f0" };
-  }
+const BADGE_COLORS: Record<NodeBadge["tone"], Record<"light" | "dark", NodeColor>> = {
+  true: {
+    light: { fill: "#d1fae5", stroke: "#059669", text: "#065f46" },
+    dark: { fill: "#064e3b", stroke: "#34d399", text: "#d1fae5" },
+  },
+  false: {
+    light: { fill: "#ffe4e6", stroke: "#e11d48", text: "#9f1239" },
+    dark: { fill: "#4c0519", stroke: "#f43f5e", text: "#fda4af" },
+  },
+  count: {
+    light: { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" },
+    dark: { fill: "#451a03", stroke: "#f59e0b", text: "#fcd34d" },
+  },
+  out: {
+    light: { fill: "#047857", stroke: "#047857", text: "#ecfdf5" },
+    dark: { fill: "#064e3b", stroke: "#34d399", text: "#d1fae5" },
+  },
+  value: {
+    light: { fill: "#334155", stroke: "#334155", text: "#e2e8f0" },
+    dark: { fill: "#1e293b", stroke: "#64748b", text: "#f8fafc" },
+  },
+};
+
+function badgeColors(tone: NodeBadge["tone"], dark: boolean): NodeColor {
+  return dark ? BADGE_COLORS[tone].dark : BADGE_COLORS[tone].light;
 }
 
 interface Props {
@@ -175,6 +260,8 @@ const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 1.25;
 
 export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId, onSelect, visual }: Props) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [panning, setPanning] = useState(false);
@@ -328,7 +415,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           >
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="#a8a29e" />
+            <path d="M 0 0 L 10 5 L 0 10 z" fill={isDark ? "#52525b" : "#a8a29e"} />
           </marker>
           <marker id="arrow-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b" />
@@ -353,7 +440,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
             >
               {sec.kind === "main" ? "main program" : `function ${sec.label}`}
             </text>
-            <line x1={8} y1={sec.startY - 4} x2={totalWidth - 8} y2={sec.startY - 4} stroke="#e7e5e4" strokeDasharray="4 4" />
+            <line x1={8} y1={sec.startY - 4} x2={totalWidth - 8} y2={sec.startY - 4} stroke={isDark ? "#3f3f46" : "#e7e5e4"} strokeDasharray="4 4" />
           </g>
         ))}
 
@@ -384,7 +471,9 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                     ? "#059669"
                     : isTrail
                       ? "#34d399"
-                      : "#a8a29e";
+                      : isDark
+                        ? "#52525b"
+                        : "#a8a29e";
           const marker =
             edge.kind === "loop"
               ? "url(#arrow-loop)"
@@ -415,7 +504,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                 }`}
               />
               {edge.label && lp && (
-                <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} className={edge.label === "true" ? "fill-emerald-600" : "fill-rose-500"}>
+                <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} className={edge.label === "true" ? "fill-emerald-600 dark:fill-emerald-400" : "fill-rose-500 dark:fill-rose-400"}>
                   {edge.label === "true" ? "T" : "F"}
                 </text>
               )}
@@ -430,7 +519,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           if (!lastId || !flow.edges.some((e) => e.id === lastId)) return null;
           return (
             <g aria-hidden className="pointer-events-none">
-              <circle r={4.5} fill="#059669" stroke="#ffffff" strokeWidth={1.2}>
+              <circle r={4.5} fill="#059669" stroke={isDark ? "#18181b" : "#ffffff"} strokeWidth={1.2}>
                 <animateMotion dur="0.85s" repeatCount="indefinite">
                   <mpath href={`#fc-edge-${lastId}`} />
                 </animateMotion>
@@ -450,7 +539,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           const active = node.id === activeNodeId;
           const visited = visitedIds.has(node.id) && !active;
           const selected = node.id === selectedNodeId;
-          const c = nodeFill(node.kind, active, visited);
+          const c = nodeFill(node.kind, active, visited, isDark);
           const lines = wrapLabel(node.label, node.kind === "decision" ? 17 : 22);
           const lineH = 15;
           const textY = g.cy - ((lines.length - 1) * lineH) / 2 + 4;
@@ -532,7 +621,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                   const w = widths[i];
                   const x = px;
                   px += w + gap;
-                  const col = badgeColors(p.tone);
+                  const col = badgeColors(p.tone, isDark);
                   return (
                     <g key={`badge-${i}`} className="pointer-events-none select-none">
                       <rect x={x} y={py} width={w} height={pillH} rx={pillH / 2} fill={col.fill} stroke={col.stroke} strokeWidth={1} />
@@ -560,14 +649,14 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
 
       {/* zoom controls - bottom right corner */}
       <div
-        className="absolute bottom-3 right-3 z-10 flex flex-col items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 p-1 shadow-lg backdrop-blur"
+        className="absolute bottom-3 right-3 z-10 flex flex-col items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 p-1 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95"
         role="toolbar"
         aria-label="Flowchart zoom controls"
       >
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-zinc-600 hover:text-emerald-700"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
           aria-label="Fit the whole flowchart in view"
           title="Fit the whole flowchart in view (or double-click the canvas)"
           onClick={() => applyZoom(fitZoom())}
@@ -577,7 +666,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-zinc-600 hover:text-emerald-700"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
           aria-label="Zoom in"
           title="Zoom in (Ctrl + scroll)"
           onClick={() => applyZoom(zoomRef.current * ZOOM_STEP)}
@@ -588,7 +677,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         <button
           type="button"
           onClick={() => applyZoom(1)}
-          className="w-10 rounded-md py-0.5 text-center text-[11px] font-semibold text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800"
+          className="w-10 rounded-md py-0.5 text-center text-[11px] font-semibold text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           title="Reset zoom to 100%"
           aria-label="Reset zoom"
         >
@@ -597,7 +686,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         <Button
           variant="ghost"
           size="icon"
-          className="h-8 w-8 text-zinc-600 hover:text-emerald-700"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
           aria-label="Zoom out"
           title="Zoom out (Ctrl + scroll)"
           onClick={() => applyZoom(zoomRef.current / ZOOM_STEP)}

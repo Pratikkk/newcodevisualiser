@@ -143,6 +143,10 @@
   background: #3f3f46;
   background-clip: padding-box;
 }
+.dark .fc-scroll::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+  background-clip: padding-box;
+}
 
 /* SQL visualizer row animations */
 @keyframes sql-row-in {
@@ -408,6 +412,10 @@
   background: #a7f3d0;
   color: #064e3b;
 }
+.dark ::selection {
+  background: #065f46;
+  color: #ecfdf5;
+}
 
 /* global reduced-motion: respect users who opt out of animations */
 @media (prefers-reduced-motion: reduce) {
@@ -480,4 +488,60 @@
 .ai-markdown strong {
   color: #18181b;
   font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   Dark-mode overrides for decorative / light-theme-assuming classes
+--------------------------------------------------------------------------- */
+
+/* empty heatmap cells use an inline zinc-100 background — darken them in dark mode */
+.dark .chart-cell:disabled {
+  background-color: rgb(39 39 42) !important; /* zinc-800 */
+}
+
+/* variable change flash ends on a light amber tint — use a dark amber tint */
+@keyframes var-flash-dark {
+  0% {
+    background-color: #fcd34d; /* amber-300 */
+    box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.3);
+  }
+  100% {
+    background-color: rgb(120 53 15 / 0.6); /* amber-900/60 */
+    box-shadow: none;
+  }
+}
+.dark .var-change {
+  animation-name: var-flash-dark;
+}
+
+/* SQL row flash ends on amber-50 — use dark amber tones instead */
+@keyframes sql-row-flash-dark {
+  0%,
+  35% {
+    background-color: rgb(120 53 15); /* amber-900 */
+  }
+  100% {
+    background-color: rgb(69 26 3 / 0.6); /* amber-950/60 */
+  }
+}
+.dark .sql-row-upd {
+  animation-name: sql-row-flash-dark;
+}
+
+/* AI tutor markdown assumes a light page background */
+.dark .ai-markdown h1,
+.dark .ai-markdown h2,
+.dark .ai-markdown h3 {
+  color: #e4e4e7;
+}
+.dark .ai-markdown p,
+.dark .ai-markdown li {
+  color: #a1a1aa;
+}
+.dark .ai-markdown code {
+  background: #27272a;
+  color: #6ee7b7;
+}
+.dark .ai-markdown strong {
+  color: #e4e4e7;
 }

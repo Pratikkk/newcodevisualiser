@@ -98,10 +98,10 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
 
   if (memoryVars.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center">
-        <Box className="h-5 w-5 text-zinc-400" />
-        <p className="text-sm text-zinc-500">No arrays or strings in memory yet.</p>
-        <p className="text-xs text-zinc-400">
+      <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center dark:border-zinc-600 dark:bg-zinc-900/40">
+        <Box className="h-5 w-5 text-zinc-400 dark:text-zinc-500" />
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No arrays or strings in memory yet.</p>
+        <p className="text-xs text-zinc-400 dark:text-zinc-500">
           Create an array or string variable to see it drawn as indexed boxes here.
         </p>
       </div>
@@ -109,7 +109,7 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
   }
 
   return (
-    <div className="max-h-[300px] min-h-[200px] w-full space-y-4 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll">
+    <div className="max-h-[300px] min-h-[200px] w-full space-y-4 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll dark:border-zinc-800">
       {memoryVars.map((v) => {
         const view = memoryView(v)!;
         const prev = prevVars?.find((p) => `${p.scope}|${p.name}` === `${v.scope}|${v.name}`);
@@ -119,12 +119,12 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
         return (
           <div key={`${v.scope}-${v.name}`}>
             <div className="mb-1.5 flex items-center gap-2">
-              <code className="font-mono text-sm font-semibold text-zinc-700">{v.name}</code>
-              <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
+              <code className="font-mono text-sm font-semibold text-zinc-700 dark:text-zinc-200">{v.name}</code>
+              <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                 {view.type === "array" ? `array · len ${view.items.length}` : `string · len ${view.chars.length}`}
               </span>
               {isChanged && (
-                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                   just changed
                 </span>
               )}
@@ -140,22 +140,22 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
                       key={i}
                       className={`flex min-w-[42px] flex-col items-center rounded-md border transition-colors ${
                         idxChanged
-                          ? "border-amber-500 bg-amber-100 shadow-[0_0_0_2px_rgba(245,158,11,0.25)]"
+                          ? "border-amber-500 bg-amber-100 shadow-[0_0_0_2px_rgba(245,158,11,0.25)] dark:bg-amber-950/60"
                           : isChanged
-                            ? "border-zinc-300 bg-white"
-                            : "border-zinc-200 bg-white"
+                            ? "border-zinc-300 bg-white dark:border-zinc-600 dark:bg-zinc-900"
+                            : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
                       }`}
                       {...cellMotion(i, idxChanged)}
                     >
-                      <span className="w-full rounded-t-md bg-zinc-100 text-center font-mono text-[9px] leading-4 text-zinc-500">
+                      <span className="w-full rounded-t-md bg-zinc-100 text-center font-mono text-[9px] leading-4 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                         {i}
                       </span>
-                      <span className="px-2 py-1 font-mono text-xs text-zinc-700">{item}</span>
+                      <span className="px-2 py-1 font-mono text-xs text-zinc-700 dark:text-zinc-200">{item}</span>
                     </motion.div>
                   );
                 })}
                 {view.items.length > 40 && (
-                  <div className="flex items-center px-2 text-xs text-zinc-400">
+                  <div className="flex items-center px-2 text-xs text-zinc-400 dark:text-zinc-500">
                     +{view.items.length - 40} more
                   </div>
                 )}
@@ -170,15 +170,15 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
                       key={i}
                       className={`flex flex-col items-center rounded-md border transition-colors ${
                         idxChanged
-                          ? "border-amber-500 bg-amber-100"
-                          : "border-zinc-200 bg-white"
+                          ? "border-amber-500 bg-amber-100 dark:bg-amber-950/60"
+                          : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
                       }`}
                       {...cellMotion(i, idxChanged)}
                     >
-                      <span className="w-full rounded-t-md bg-zinc-100 text-center font-mono text-[9px] leading-4 text-zinc-500">
+                      <span className="w-full rounded-t-md bg-zinc-100 text-center font-mono text-[9px] leading-4 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
                         {i}
                       </span>
-                      <span className="min-w-[20px] px-1 py-0.5 text-center font-mono text-xs text-zinc-700">
+                      <span className="min-w-[20px] px-1 py-0.5 text-center font-mono text-xs text-zinc-700 dark:text-zinc-200">
                         {ch === " " ? "␣" : ch}
                       </span>
                     </motion.div>

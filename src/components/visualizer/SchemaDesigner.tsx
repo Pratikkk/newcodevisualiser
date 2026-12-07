@@ -70,7 +70,7 @@ export function SchemaDesigner({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <Table2 className="h-4 w-4 text-emerald-600" aria-hidden />
+            <Table2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
             Schema designer
           </DialogTitle>
           <DialogDescription>
@@ -81,7 +81,7 @@ export function SchemaDesigner({
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="schema-ddl" className="text-xs text-zinc-600">
+            <Label htmlFor="schema-ddl" className="text-xs text-zinc-600 dark:text-zinc-300">
               Schema (CREATE TABLE statements)
             </Label>
             <Textarea
@@ -98,7 +98,7 @@ export function SchemaDesigner({
 
           <div className="flex items-end gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="schema-rows" className="text-xs text-zinc-600">
+              <Label htmlFor="schema-rows" className="text-xs text-zinc-600 dark:text-zinc-300">
                 Rows per table
               </Label>
               <Input
@@ -124,7 +124,7 @@ export function SchemaDesigner({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="schema-output" className="text-xs text-zinc-600">
+            <Label htmlFor="schema-output" className="text-xs text-zinc-600 dark:text-zinc-300">
               Generated INSERTs
             </Label>
             <Textarea

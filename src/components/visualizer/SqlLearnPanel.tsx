@@ -48,9 +48,9 @@ import {
 import { useToast } from "@/hooks/use-toast";
 
 const DIFF_STYLE: Record<string, string> = {
-  easy: "bg-emerald-100 text-emerald-700",
-  medium: "bg-amber-100 text-amber-700",
-  hard: "bg-rose-100 text-rose-700",
+  easy: "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300",
+  medium: "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300",
+  hard: "bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300",
 };
 
 interface CheckState {
@@ -76,35 +76,35 @@ function CheatSheet({ onLoad }: { onLoad: (code: string) => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" aria-label="SQL cheat sheet">
       <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" aria-hidden />
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" aria-hidden />
         <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search syntax — try join, group, where…"
-          className="h-8 bg-white pl-8 text-xs"
+          className="h-8 bg-white dark:bg-zinc-900 pl-8 text-xs"
           aria-label="Search the cheat sheet"
         />
       </div>
       <div className="-mr-1 min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 fc-scroll" data-testid="cheat-list">
         {entries.length === 0 && (
-          <p className="py-6 text-center text-xs text-zinc-400">Nothing matches “{q}”.</p>
+          <p className="py-6 text-center text-xs text-zinc-400 dark:text-zinc-500">Nothing matches “{q}”.</p>
         )}
         {entries.map((e) => (
           <details
             key={e.id}
-            className="group rounded-lg border border-zinc-200 bg-white open:shadow-sm"
+            className="group rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 open:shadow-sm"
           >
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-700 [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform group-open:rotate-90" aria-hidden />
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200 [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500 transition-transform group-open:rotate-90" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{e.title}</span>
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-hidden />
             </summary>
-            <div className="border-t border-zinc-100 px-3 py-2.5">
+            <div className="border-t border-zinc-100 dark:border-zinc-800/70 px-3 py-2.5">
               <code className="mb-2 block overflow-x-auto rounded-md bg-zinc-900 px-2.5 py-1.5 font-mono text-[11px] text-emerald-300">
                 {e.syntax}
               </code>
-              <p className="mb-2 text-[11px] leading-relaxed text-zinc-600">{e.why}</p>
-              <pre className="mb-2 max-h-40 overflow-auto rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[10px] leading-relaxed text-zinc-700 fc-scroll" aria-label={`Example for ${e.title}`}>
+              <p className="mb-2 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">{e.why}</p>
+              <pre className="mb-2 max-h-40 overflow-auto rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/40 px-2.5 py-1.5 font-mono text-[10px] leading-relaxed text-zinc-700 dark:text-zinc-200 fc-scroll" aria-label={`Example for ${e.title}`}>
                 {e.example}
               </pre>
               <div className="flex gap-1.5">
@@ -200,9 +200,9 @@ function Challenges({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" aria-label="SQL query challenges">
-      <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2">
-        <GraduationCap className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
-        <p className="min-w-0 flex-1 text-[11px] leading-snug text-emerald-800">
+      <div className="flex items-center gap-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/40 px-3 py-2">
+        <GraduationCap className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+        <p className="min-w-0 flex-1 text-[11px] leading-snug text-emerald-800 dark:text-emerald-300">
           Write each query against the practice database (students, courses, enrollments). Every
           solution earns <span className="font-bold">25 XP</span> — 3 of them unlock an achievement.
         </p>
@@ -218,7 +218,7 @@ function Challenges({
           return (
             <div
               key={ch.id}
-              className={`rounded-lg border bg-white transition-colors ${open ? "border-emerald-300 shadow-sm" : "border-zinc-200"}`}
+              className={`rounded-lg border bg-white dark:bg-zinc-900 transition-colors ${open ? "border-emerald-300 dark:border-emerald-800 shadow-sm" : "border-zinc-200 dark:border-zinc-800"}`}
             >
               <button
                 onClick={() => setOpenId(open ? "" : ch.id)}
@@ -227,28 +227,28 @@ function Challenges({
                 aria-label={`Challenge ${i + 1}: ${ch.title}${solved ? " (solved)" : ""}`}
               >
                 {open ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" aria-hidden />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" aria-hidden />
                 )}
-                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-700">
+                <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-700 dark:text-zinc-200">
                   {i + 1}. {ch.title}
                 </span>
                 <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase ${DIFF_STYLE[ch.difficulty]}`}>
                   {ch.difficulty}
                 </span>
-                {solved && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-label="solved" />}
+                {solved && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-label="solved" />}
               </button>
               {open && (
-                <div className="border-t border-zinc-100 px-3 py-2.5">
-                  <p className="mb-2 text-[11px] leading-relaxed text-zinc-600">{ch.prompt}</p>
+                <div className="border-t border-zinc-100 dark:border-zinc-800/70 px-3 py-2.5">
+                  <p className="mb-2 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">{ch.prompt}</p>
                   <Textarea
                     value={drafts[ch.id] ?? ""}
                     onChange={(e) => setDrafts((d) => ({ ...d, [ch.id]: e.target.value }))}
                     rows={3}
                     spellCheck={false}
                     placeholder="Write your SQL query here…"
-                    className="resize-none bg-white font-mono text-[11px]"
+                    className="resize-none bg-white dark:bg-zinc-900 font-mono text-[11px]"
                     aria-label={`Query for challenge ${i + 1}`}
                   />
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -277,7 +277,7 @@ function Challenges({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 px-2 text-[11px] text-zinc-500"
+                      className="h-7 px-2 text-[11px] text-zinc-500 dark:text-zinc-400"
                       onClick={() => setSolutionShown((s) => ({ ...s, [ch.id]: !s[ch.id] }))}
                       aria-expanded={!!solutionShown[ch.id]}
                       aria-label="Toggle the reference solution"
@@ -288,7 +288,7 @@ function Challenges({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 px-2 text-[11px] text-zinc-500"
+                      className="h-7 px-2 text-[11px] text-zinc-500 dark:text-zinc-400"
                       onClick={() => onLoad(`${CHALLENGE_SETUP}\n\n${solutionShown[ch.id] ? ch.solution : drafts[ch.id] || ch.solution}`)}
                       aria-label={`Open challenge ${i + 1} in the editor`}
                       title="Load the practice database and this query into the editor to step through it"
@@ -300,7 +300,7 @@ function Challenges({
                   {hintCount > 0 && (
                     <ul className="mt-2 space-y-1" aria-label="Hints">
                       {ch.hints.slice(0, hintCount).map((h, hi) => (
-                        <li key={hi} className="flex gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-[11px] leading-snug text-amber-800">
+                        <li key={hi} className="flex gap-1.5 rounded-md bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-[11px] leading-snug text-amber-800 dark:text-amber-300">
                           <Lightbulb className="mt-0.5 h-3 w-3 shrink-0 text-amber-500" aria-hidden />
                           {h}
                         </li>
@@ -319,13 +319,13 @@ function Challenges({
                       role="status"
                       className={`mt-2 flex items-start gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] leading-snug ${
                         checks[ch.id].ok
-                          ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
-                          : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                          ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 ring-1 ring-emerald-200 dark:ring-emerald-900"
+                          : "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 ring-1 ring-rose-200 dark:ring-rose-900"
                       }`}
                       aria-live="polite"
                     >
                       {checks[ch.id].ok ? (
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
                       ) : (
                         <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" aria-hidden />
                       )}
@@ -395,7 +395,7 @@ function ExplainQuery({ sql }: { sql?: string }) {
 
   if (!sql?.trim()) {
     return (
-      <p className="p-3 text-xs text-zinc-400">
+      <p className="p-3 text-xs text-zinc-400 dark:text-zinc-500">
         Run a SQL script and step to a statement — each clause gets a plain-English explanation here.
       </p>
     );
@@ -403,9 +403,9 @@ function ExplainQuery({ sql }: { sql?: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" aria-label="Plain-English query explanation">
-      <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/60 px-3 py-2">
-        <ListTree className="h-4 w-4 shrink-0 text-sky-600" aria-hidden />
-        <p className="min-w-0 flex-1 text-[11px] leading-snug text-sky-800">
+      <div className="flex items-center gap-2 rounded-lg border border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/40 px-3 py-2">
+        <ListTree className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
+        <p className="min-w-0 flex-1 text-[11px] leading-snug text-sky-800 dark:text-sky-300">
           What each clause of the current statement actually does. Clause order matters: FROM → WHERE →
           GROUP BY → HAVING → SELECT → ORDER BY → LIMIT.
         </p>
@@ -414,21 +414,21 @@ function ExplainQuery({ sql }: { sql?: string }) {
         {segments.map((s, i) => {
           const doc = CLAUSE_DOCS.find((c) => c.kw === s.kw);
           return (
-            <div key={i} className="rounded-lg border border-zinc-200 bg-white px-3 py-2">
+            <div key={i} className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-2">
               {s.kw ? (
                 <>
-                  <code className="mb-1 inline-block rounded bg-sky-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-sky-800">
+                  <code className="mb-1 inline-block rounded bg-sky-100 dark:bg-sky-900/40 px-1.5 py-0.5 font-mono text-[11px] font-bold text-sky-800 dark:text-sky-300">
                     {s.kw}
                   </code>
-                  <p className="text-[11px] leading-relaxed text-zinc-600">{doc?.doc ?? ""}</p>
+                  <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">{doc?.doc ?? ""}</p>
                   {s.text.trim() && (
-                    <p className="mt-1 border-l-2 border-zinc-200 pl-2 font-mono text-[10px] leading-relaxed text-zinc-500">
+                    <p className="mt-1 border-l-2 border-zinc-200 dark:border-zinc-800 pl-2 font-mono text-[10px] leading-relaxed text-zinc-500 dark:text-zinc-400">
                       {s.text.trim()}
                     </p>
                   )}
                 </>
               ) : (
-                <p className="font-mono text-[11px] text-zinc-500">{s.text.trim()}</p>
+                <p className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">{s.text.trim()}</p>
               )}
             </div>
           );

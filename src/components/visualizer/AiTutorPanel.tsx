@@ -68,7 +68,7 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
           onClick={() => ask("step")}
           disabled={loading !== null || totalSteps === 0}
           variant="outline"
-          className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 h-11"
+          className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40 h-11"
         >
           {loading === "step" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Footprints className="w-4 h-4 mr-2" />}
           Explain current step
@@ -76,17 +76,17 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm p-3">
+        <div className="flex items-start gap-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm p-3 dark:bg-rose-950/40 dark:border-rose-900 dark:text-rose-300">
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {(overview || stepExplain) && (
-        <Card className="flex min-h-0 flex-1 flex-col border-zinc-200">
+        <Card className="flex min-h-0 flex-1 flex-col border-zinc-200 dark:border-zinc-800">
           <CardHeader className="pb-2 px-4 pt-4">
-            <CardTitle className="text-sm flex items-center gap-2 text-zinc-700">
-              <GraduationCap className="w-4 h-4 text-emerald-600" />
+            <CardTitle className="text-sm flex items-center gap-2 text-zinc-700 dark:text-zinc-200">
+              <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               {overview ? "Program walkthrough" : `Step ${stepIndex} explained`}
             </CardTitle>
             <Separator className="mt-1" />
@@ -98,8 +98,8 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
       )}
 
       {!overview && !stepExplain && !error && (
-        <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-4 text-sm text-zinc-500 flex items-start gap-2">
-          <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600" />
+        <div className="rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-4 text-sm text-zinc-500 flex items-start gap-2 dark:border-zinc-600 dark:bg-zinc-900/40 dark:text-zinc-400">
+          <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span>
             Ask the AI tutor to walk you through the whole program, or to zoom in on the exact step you are paused on
             in the flowchart.

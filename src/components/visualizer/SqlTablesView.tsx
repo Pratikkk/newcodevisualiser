@@ -33,58 +33,58 @@ const KIND_META: Record<
   create: {
     label: "CREATE",
     dot: "bg-violet-500",
-    chipActive: "border-violet-400 bg-violet-50 text-violet-800",
-    chipIdle: "border-zinc-200 bg-white text-zinc-500",
+    chipActive: "border-violet-400 bg-violet-50 text-violet-800 dark:border-violet-800/70 dark:bg-violet-950/40 dark:text-violet-300",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
   insert: {
     label: "INSERT",
     dot: "bg-emerald-500",
-    chipActive: "border-emerald-400 bg-emerald-50 text-emerald-800",
-    chipIdle: "border-zinc-200 bg-white text-zinc-500",
+    chipActive: "border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
   select: {
     label: "SELECT",
     dot: "bg-zinc-500",
-    chipActive: "border-zinc-400 bg-zinc-100 text-zinc-800",
-    chipIdle: "border-zinc-200 bg-white text-zinc-500",
+    chipActive: "border-zinc-400 bg-zinc-100 text-zinc-800 dark:text-zinc-200 dark:border-zinc-600 dark:bg-zinc-800",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
   update: {
     label: "UPDATE",
     dot: "bg-amber-500",
-    chipActive: "border-amber-400 bg-amber-50 text-amber-800",
-    chipIdle: "border-zinc-200 bg-white text-zinc-500",
+    chipActive: "border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
   delete: {
     label: "DELETE",
     dot: "bg-rose-500",
-    chipActive: "border-rose-400 bg-rose-50 text-rose-800",
-    chipIdle: "border-zinc-200 bg-white text-zinc-500",
+    chipActive: "border-rose-400 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
   drop: {
     label: "DROP",
     dot: "bg-rose-700",
-    chipActive: "border-rose-500 bg-rose-50 text-rose-800",
-    chipIdle: "border-zinc-200 bg-white text-zinc-500",
+    chipActive: "border-rose-500 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
 };
 
 const PIPELINE_CHIP: Record<string, string> = {
-  FROM: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  SCAN: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  INSERT: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  JOIN: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  WHERE: "border-amber-300 bg-amber-50 text-amber-800",
-  SET: "border-amber-300 bg-amber-50 text-amber-800",
-  GROUP: "border-sky-300 bg-sky-50 text-sky-800",
-  AGGREGATE: "border-sky-300 bg-sky-50 text-sky-800",
-  HAVING: "border-orange-300 bg-orange-50 text-orange-800",
-  DISTINCT: "border-teal-300 bg-teal-50 text-teal-800",
-  "ORDER BY": "border-violet-300 bg-violet-50 text-violet-800",
-  LIMIT: "border-rose-300 bg-rose-50 text-rose-800",
-  DELETE: "border-rose-300 bg-rose-50 text-rose-800",
-  DROP: "border-rose-300 bg-rose-50 text-rose-800",
-  SELECT: "border-zinc-400 bg-zinc-100 text-zinc-800",
-  CREATE: "border-violet-300 bg-violet-50 text-violet-800",
+  FROM: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  SCAN: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  INSERT: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  JOIN: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+  WHERE: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+  SET: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+  GROUP: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300",
+  AGGREGATE: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300",
+  HAVING: "border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300",
+  DISTINCT: "border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-300",
+  "ORDER BY": "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300",
+  LIMIT: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300",
+  DELETE: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300",
+  DROP: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300",
+  SELECT: "border-zinc-400 bg-zinc-100 text-zinc-800 dark:text-zinc-200 dark:border-zinc-600 dark:bg-zinc-800",
+  CREATE: "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300",
 };
 
 function fmtCell(v: string | number | null): string {
@@ -93,9 +93,9 @@ function fmtCell(v: string | number | null): string {
 }
 
 function cellClass(v: string | number | null): string {
-  if (v === null) return "text-zinc-400 italic";
-  if (typeof v === "number") return "text-zinc-800";
-  return "text-zinc-600";
+  if (v === null) return "text-zinc-400 dark:text-zinc-500 italic";
+  if (typeof v === "number") return "text-zinc-800 dark:text-zinc-200";
+  return "text-zinc-600 dark:text-zinc-300";
 }
 
 /* -------------------------------------------------------------------------- */
@@ -105,19 +105,19 @@ function cellClass(v: string | number | null): string {
 function PipelineStrip({ stages }: { stages: SqlPipelineStage[] }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200 bg-gradient-to-r from-zinc-50 to-white px-2.5 py-2"
+      className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-r from-zinc-50 to-white dark:from-zinc-900/60 dark:to-zinc-900 px-2.5 py-2"
       role="group"
       aria-label="How rows flowed through each clause of the statement"
     >
-      <span className="mr-1 hidden shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 sm:flex">
+      <span className="mr-1 hidden shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500 sm:flex">
         <ListOrdered className="h-3 w-3" aria-hidden /> query plan
       </span>
       {stages.map((st, i) => (
         <div key={i} className="flex items-center gap-1">
-          {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300" aria-hidden />}
+          {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300 dark:text-zinc-600" aria-hidden />}
           <div
             className={`sql-stage-in rounded-lg border px-2 py-1 text-[11px] leading-tight ${
-              PIPELINE_CHIP[st.clause] ?? "border-zinc-200 bg-white text-zinc-700"
+              PIPELINE_CHIP[st.clause] ?? "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
             }`}
             title={`${st.clause} — rows in: ${st.rowsIn}, rows out: ${st.rowsOut}`}
           >
@@ -147,16 +147,16 @@ function QueryFunnel({ stages }: { stages: SqlPipelineStage[] }) {
   const maxRows = Math.max(1, ...stages.flatMap((s) => [s.rowsIn, s.rowsOut]));
   return (
     <div
-      className="rounded-xl border border-zinc-200 bg-white px-3 py-3"
+      className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-3"
       role="group"
       aria-label="Query plan funnel — bar widths show how many rows each stage handled"
     >
       <div className="mb-2 flex items-center gap-1.5">
-        <Filter className="h-3.5 w-3.5 text-zinc-400" aria-hidden />
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
+        <Filter className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" aria-hidden />
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
           query plan funnel
         </span>
-        <span className="ml-auto hidden text-[10px] text-zinc-400 sm:inline">
+        <span className="ml-auto hidden text-[10px] text-zinc-400 dark:text-zinc-500 sm:inline">
           green bar = rows out · grey bar = rows in
         </span>
       </div>
@@ -169,12 +169,12 @@ function QueryFunnel({ stages }: { stages: SqlPipelineStage[] }) {
           return (
             <div key={i}>
               <div className="flex items-center gap-2">
-                <span className="w-16 shrink-0 truncate font-mono text-[11px] font-bold text-zinc-600" title={st.clause}>
+                <span className="w-16 shrink-0 truncate font-mono text-[11px] font-bold text-zinc-600 dark:text-zinc-300" title={st.clause}>
                   {st.clause}
                 </span>
                 <div className="relative h-5 min-w-0 flex-1">
                   <div
-                    className="funnel-bar sql-stage-in absolute inset-y-0 left-0 rounded bg-zinc-200/70"
+                    className="funnel-bar sql-stage-in absolute inset-y-0 left-0 rounded bg-zinc-200/70 dark:bg-zinc-700/70"
                     style={{ width: `${Math.max(inPct, 2)}%` }}
                     aria-hidden
                   />
@@ -184,18 +184,18 @@ function QueryFunnel({ stages }: { stages: SqlPipelineStage[] }) {
                     title={`${st.clause} (${st.detail}): ${st.rowsIn} rows in, ${st.rowsOut} rows out`}
                   />
                 </div>
-                <span className="w-28 shrink-0 text-right font-mono text-[10px] text-zinc-500">
+                <span className="w-28 shrink-0 text-right font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
                   {st.rowsIn} → {st.rowsOut}
                   {dropped > 0 && <span className="ml-1 text-rose-500">−{dropped}</span>}
                 </span>
                 <span
-                  className="hidden w-10 shrink-0 text-right font-mono text-[10px] text-zinc-400 sm:inline"
+                  className="hidden w-10 shrink-0 text-right font-mono text-[10px] text-zinc-400 dark:text-zinc-500 sm:inline"
                   title="selectivity: rows out ÷ rows in"
                 >
                   {selectivity}%
                 </span>
               </div>
-              <div className="truncate pl-[72px] pr-2 pt-0.5 text-[10px] text-zinc-400" title={st.detail}>
+              <div className="truncate pl-[72px] pr-2 pt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500" title={st.detail}>
                 {st.detail}
               </div>
             </div>
@@ -225,10 +225,10 @@ function JoinPill({
   index: number;
 }) {
   const cls = {
-    matched: "border-emerald-300 bg-emerald-50 text-emerald-800",
-    dropped: "border-rose-300 bg-rose-50 text-rose-600 line-through decoration-rose-300",
-    padded: "border-amber-300 bg-amber-50 text-amber-700",
-    plain: "border-zinc-200 bg-white text-zinc-600",
+    matched: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+    dropped: "border-rose-300 bg-rose-50 text-rose-600 dark:text-rose-400 dark:border-rose-800 dark:bg-rose-950/40 line-through decoration-rose-300",
+    padded: "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+    plain: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-600 dark:text-zinc-300 dark:bg-zinc-800",
   }[variant];
   const aria =
     matches === undefined
@@ -248,17 +248,17 @@ function JoinPill({
     >
       <span className="truncate">{label}</span>
       {matches !== undefined && matches > 0 && (
-        <span className="shrink-0 rounded-full bg-emerald-200/80 px-1 font-bold text-emerald-800" aria-hidden>
+        <span className="shrink-0 rounded-full bg-emerald-200/80 px-1 font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300" aria-hidden>
           ×{matches}
         </span>
       )}
       {matches === 0 && variant === "padded" && (
-        <span className="shrink-0 rounded-full bg-amber-200/80 px-1 font-bold text-amber-800" aria-hidden>
+        <span className="shrink-0 rounded-full bg-amber-200/80 px-1 font-bold text-amber-800 dark:bg-amber-900/60 dark:text-amber-300" aria-hidden>
           NULL
         </span>
       )}
       {matches === 0 && variant === "dropped" && (
-        <span className="shrink-0 rounded-full bg-rose-200/80 px-1 font-bold text-rose-700" aria-hidden>
+        <span className="shrink-0 rounded-full bg-rose-200/80 px-1 font-bold text-rose-700 dark:bg-rose-900/60 dark:text-rose-300" aria-hidden>
           0
         </span>
       )}
@@ -285,39 +285,39 @@ function JoinFlow({ step }: { step: SqlStep }) {
   );
   return (
     <div
-      className="rounded-xl border border-violet-200 bg-violet-50/50 px-3 py-3"
+      className="rounded-xl border border-violet-200 bg-violet-50/50 dark:border-violet-900 dark:bg-violet-950/40 px-3 py-3"
       role="group"
       aria-label="How rows matched during the JOIN"
     >
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
         <GitMerge className="h-3.5 w-3.5 text-violet-500" aria-hidden />
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">join flow</span>
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">join flow</span>
         {join.on && (
-          <code className="max-w-72 truncate rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 ring-1 ring-zinc-200" title={join.on}>
+          <code className="max-w-72 truncate rounded bg-white dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-300 ring-1 ring-zinc-200 dark:ring-zinc-800" title={join.on}>
             ON {join.on}
           </code>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-1">
           <span
-            className="rounded-full bg-violet-100 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-700 soft-pulse"
+            className="rounded-full bg-violet-100 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300 soft-pulse"
             aria-hidden
           >
             {join.pairs} combined
           </span>
-          {stat(join.matchedLeft, "matched", "bg-emerald-100 text-emerald-700")}
+          {stat(join.matchedLeft, "matched", "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300")}
           {join.unmatchedLeft > 0 &&
             stat(
               join.unmatchedLeft,
               join.type === "inner" ? "dropped" : "null-padded",
-              join.type === "inner" ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-700",
+              join.type === "inner" ? "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300" : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
             )}
         </span>
       </div>
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-3">
         {/* primary (kept) table rows */}
         <div className="min-w-0">
-          <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500">
-            {primaryName} <span className="font-normal text-zinc-400">· {primaryRows} rows</span>
+          <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+            {primaryName} <span className="font-normal text-zinc-400 dark:text-zinc-500">· {primaryRows} rows</span>
           </div>
           <div className="flex flex-col gap-1">
             {Array.from({ length: shown }, (_, i) => {
@@ -328,14 +328,14 @@ function JoinFlow({ step }: { step: SqlStep }) {
               return <JoinPill key={i} label={label} matches={matches} variant={variant} index={i} />;
             })}
             {primaryRows > JOIN_MAX_PILLS && (
-              <div className="pl-1 text-[10px] text-zinc-400">+{primaryRows - JOIN_MAX_PILLS} more rows</div>
+              <div className="pl-1 text-[10px] text-zinc-400 dark:text-zinc-500">+{primaryRows - JOIN_MAX_PILLS} more rows</div>
             )}
           </div>
         </div>
         {/* animated row-flow connector: pulses showing rows streaming between tables */}
         <div className="flex flex-col items-center gap-1 pt-4">
           <ArrowRight className="h-4 w-4 text-violet-400" aria-hidden />
-          <span className="hidden font-mono text-[9px] text-zinc-400 sm:inline">
+          <span className="hidden font-mono text-[9px] text-zinc-400 dark:text-zinc-500 sm:inline">
             {typeLabel}
           </span>
           <svg
@@ -368,8 +368,8 @@ function JoinFlow({ step }: { step: SqlStep }) {
         </div>
         {/* secondary table rows */}
         <div className="min-w-0">
-          <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500">
-            {secondaryName} <span className="font-normal text-zinc-400">· {secondaryRows} rows</span>
+          <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+            {secondaryName} <span className="font-normal text-zinc-400 dark:text-zinc-500">· {secondaryRows} rows</span>
           </div>
           <div className="flex flex-col gap-1">
             {Array.from({ length: Math.min(secondaryRows, JOIN_MAX_PILLS) }, (_, i) => (
@@ -381,9 +381,9 @@ function JoinFlow({ step }: { step: SqlStep }) {
               />
             ))}
             {secondaryRows > JOIN_MAX_PILLS && (
-              <div className="pl-1 text-[10px] text-zinc-400">+{secondaryRows - JOIN_MAX_PILLS} more rows</div>
+              <div className="pl-1 text-[10px] text-zinc-400 dark:text-zinc-500">+{secondaryRows - JOIN_MAX_PILLS} more rows</div>
             )}
-            {secondaryRows === 0 && <div className="pl-1 text-[10px] text-zinc-400">empty table</div>}
+            {secondaryRows === 0 && <div className="pl-1 text-[10px] text-zinc-400 dark:text-zinc-500">empty table</div>}
           </div>
         </div>
       </div>
@@ -404,9 +404,9 @@ function DiffBadge({
 }) {
   if (count <= 0) return null;
   const conf = {
-    add: { cls: "bg-emerald-100 text-emerald-700", icon: CirclePlus, sign: "+", title: "rows added" },
-    upd: { cls: "bg-amber-100 text-amber-700", icon: Pencil, sign: "~", title: "rows updated" },
-    del: { cls: "bg-rose-100 text-rose-700", icon: CircleMinus, sign: "−", title: "rows deleted" },
+    add: { cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300", icon: CirclePlus, sign: "+", title: "rows added" },
+    upd: { cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300", icon: Pencil, sign: "~", title: "rows updated" },
+    del: { cls: "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300", icon: CircleMinus, sign: "−", title: "rows deleted" },
   }[kind];
   const Icon = conf.icon;
   return (
@@ -465,44 +465,44 @@ function TableCard({
 
   return (
     <div
-      className={`overflow-hidden rounded-xl border bg-white shadow-sm transition-colors ${
-        hasDiff ? "border-emerald-300 ring-1 ring-emerald-200" : "border-zinc-200"
+      className={`overflow-hidden rounded-xl border bg-white dark:bg-zinc-900 shadow-sm transition-colors ${
+        hasDiff ? "border-emerald-300 ring-1 ring-emerald-200 dark:border-emerald-800 dark:ring-emerald-900" : "border-zinc-200 dark:border-zinc-800"
       }`}
     >
-      <div className="flex items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-3 py-2">
+      <div className="flex items-center gap-2 border-b border-zinc-100 dark:border-zinc-800/70 bg-zinc-50 px-3 py-2 dark:bg-zinc-900/40">
         <Popover>
           <PopoverTrigger asChild>
             <button
-              className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 -mx-1 text-left transition-colors hover:bg-zinc-200/60"
+              className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 -mx-1 text-left transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
               aria-label={`Inspect schema of ${table.name}`}
               title="Click to inspect the schema (types, primary & foreign keys)"
             >
-              <Table2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
-              <span className="truncate font-mono text-sm font-semibold text-zinc-800 underline decoration-zinc-300 decoration-dotted underline-offset-4">
+              <Table2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+              <span className="truncate font-mono text-sm font-semibold text-zinc-800 dark:text-zinc-200 underline decoration-zinc-300 decoration-dotted underline-offset-4">
                 {table.name}
               </span>
-              <Info className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden />
+              <Info className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" aria-hidden />
             </button>
           </PopoverTrigger>
           <PopoverContent className="w-72 p-3" align="start">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-700">
-              <Table2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+              <Table2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
               {table.name}
-              <span className="ml-auto text-[10px] font-normal text-zinc-400">schema</span>
+              <span className="ml-auto text-[10px] font-normal text-zinc-400 dark:text-zinc-500">schema</span>
             </div>
             <ul className="max-h-56 space-y-1 overflow-y-auto fc-scroll text-xs">
               {table.columns.map((c, ci) => {
                 const isPk = table.pk?.some((p) => p.toLowerCase() === c.toLowerCase());
                 const fk = table.fks?.find((f) => f.col.toLowerCase() === c.toLowerCase());
                 return (
-                  <li key={c} className="flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1">
-                    <span className="font-mono font-semibold text-zinc-700">{c}</span>
-                    <span className="font-mono text-[10px] uppercase text-zinc-400">
+                  <li key={c} className="flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1 dark:bg-zinc-900/40">
+                    <span className="font-mono font-semibold text-zinc-700 dark:text-zinc-200">{c}</span>
+                    <span className="font-mono text-[10px] uppercase text-zinc-400 dark:text-zinc-500">
                       {table.types?.[ci] ?? ""}
                     </span>
                     {isPk && (
                       <span
-                        className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-700"
+                        className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
                         title="Primary key"
                       >
                         <KeyRound className="h-2.5 w-2.5" aria-hidden />PK
@@ -510,7 +510,7 @@ function TableCard({
                     )}
                     {fk && (
                       <span
-                        className="ml-auto flex shrink-0 items-center gap-0.5 rounded bg-violet-100 px-1 py-0.5 font-mono text-[9px] font-semibold text-violet-700"
+                        className="ml-auto flex shrink-0 items-center gap-0.5 rounded bg-violet-100 px-1 py-0.5 font-mono text-[9px] font-semibold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300"
                         title={`Foreign key → ${fk.refTable}${fk.refCol ? `(${fk.refCol})` : ""}`}
                       >
                         <ArrowRight className="h-2.5 w-2.5" aria-hidden />
@@ -523,7 +523,7 @@ function TableCard({
               })}
             </ul>
             {(table.pk?.length || table.fks?.length) && (
-              <p className="mt-2 text-[10px] leading-relaxed text-zinc-400">
+              <p className="mt-2 text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
                 Hover a table name any time to inspect its schema.
               </p>
             )}
@@ -532,14 +532,14 @@ function TableCard({
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-400"
+              className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
               aria-hidden
             />
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="filter..."
-              className="h-6 w-24 rounded-md border border-zinc-200 bg-white pl-6 pr-1.5 font-mono text-[10px] text-zinc-700 placeholder:text-zinc-300 focus:border-emerald-400 focus:outline-none sm:w-28"
+              className="h-6 w-24 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pl-6 pr-1.5 font-mono text-[10px] text-zinc-700 dark:text-zinc-200 placeholder:text-zinc-300 dark:placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none sm:w-28"
               aria-label={`Filter rows of ${table.name}`}
               title={`Filter rows of ${table.name}`}
             />
@@ -547,14 +547,14 @@ function TableCard({
           <button
             onClick={copyCsv}
             disabled={table.rows.length === 0}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-emerald-700 disabled:opacity-40"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 dark:text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-emerald-700 dark:hover:bg-zinc-700/70 dark:hover:text-emerald-300 disabled:opacity-40"
             aria-label={`Copy ${table.name} as CSV`}
             title={`Copy ${table.name} as CSV`}
           >
             <ClipboardCopy className="h-3.5 w-3.5" aria-hidden />
           </button>
         </div>
-        <span className="shrink-0 rounded-full bg-zinc-200/80 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">
+        <span className="shrink-0 rounded-full bg-zinc-200/80 px-2 py-0.5 dark:bg-zinc-700/80 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
           {q
             ? `${visibleRows.length}/${table.rows.length} rows`
             : `${table.rows.length} ${table.rows.length === 1 ? "row" : "rows"}`}
@@ -563,7 +563,7 @@ function TableCard({
         <DiffBadge kind="upd" count={updated.size} />
         <DiffBadge kind="del" count={removedRows.length} />
         {change?.newTable && (
-          <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+          <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
             <Sparkle className="h-2.5 w-2.5" /> new
           </span>
         )}
@@ -574,7 +574,7 @@ function TableCard({
             <thead>
               <tr>
                 <th
-                  className="w-8 border-b border-zinc-200 bg-zinc-50/80 px-2 py-1.5 text-right font-semibold text-zinc-300"
+                  className="w-8 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/40 px-2 py-1.5 text-right font-semibold text-zinc-300 dark:text-zinc-600"
                   aria-label="Row number"
                 >
                   #
@@ -582,11 +582,11 @@ function TableCard({
                 {table.columns.map((c, ci) => (
                   <th
                     key={c}
-                    className="whitespace-nowrap border-b border-zinc-200 bg-zinc-50/80 px-3 py-1.5 text-left text-zinc-500"
+                    className="whitespace-nowrap border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/40 px-3 py-1.5 text-left text-zinc-500 dark:text-zinc-400"
                   >
                     <div className="font-semibold">{c}</div>
                     {types?.[ci] && (
-                      <div className="text-[9px] font-medium uppercase tracking-wide text-zinc-400">
+                      <div className="text-[9px] font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
                         {types[ci]}
                       </div>
                     )}
@@ -603,15 +603,15 @@ function TableCard({
                     key={ri}
                     className={`transition-colors ${
                       isAdded
-                        ? "sql-row-add bg-emerald-50"
+                        ? "sql-row-add bg-emerald-50 dark:bg-emerald-900/60"
                         : isUpdated
-                          ? "sql-row-upd bg-amber-50"
-                          : "hover:bg-zinc-50"
+                          ? "sql-row-upd bg-amber-50 dark:bg-amber-900/60"
+                          : "hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                     }`}
                   >
                     <td
-                      className={`border-b border-zinc-50 px-2 py-1.5 text-right text-[10px] tabular-nums ${
-                        isAdded ? "text-emerald-500" : isUpdated ? "text-amber-500" : "text-zinc-300"
+                      className={`border-b border-zinc-50 dark:border-zinc-800/60 px-2 py-1.5 text-right text-[10px] tabular-nums ${
+                        isAdded ? "text-emerald-500" : isUpdated ? "text-amber-500" : "text-zinc-300 dark:text-zinc-600"
                       }`}
                     >
                       {ri + 1}
@@ -619,7 +619,7 @@ function TableCard({
                     {row.map((cell, ci) => (
                       <td
                         key={ci}
-                        className={`whitespace-nowrap border-b border-zinc-50 px-3 py-1.5 ${cellClass(cell)}`}
+                        className={`whitespace-nowrap border-b border-zinc-50 dark:border-zinc-800/60 px-3 py-1.5 ${cellClass(cell)}`}
                       >
                         {fmtCell(cell)}
                       </td>
@@ -628,14 +628,14 @@ function TableCard({
                 );
               })}
               {removedRows.map((row, ri) => (
-                <tr key={`ghost-${ri}`} className="sql-row-add bg-rose-50/70" title="This row was deleted">
-                  <td className="border-b border-rose-100 px-2 py-1.5 text-right text-[10px] text-rose-400">
+                <tr key={`ghost-${ri}`} className="sql-row-add bg-rose-50/70 dark:bg-rose-900/50" title="This row was deleted">
+                  <td className="border-b border-rose-100 dark:border-rose-900 px-2 py-1.5 text-right text-[10px] text-rose-400">
                     <CircleMinus className="ml-auto h-3 w-3" aria-hidden />
                   </td>
                   {row.map((cell, ci) => (
                     <td
                       key={ci}
-                      className="whitespace-nowrap border-b border-rose-100 px-3 py-1.5 font-mono text-xs text-rose-400 line-through"
+                      className="whitespace-nowrap border-b border-rose-100 dark:border-rose-900 px-3 py-1.5 font-mono text-xs text-rose-400 line-through"
                     >
                       {fmtCell(cell)}
                     </td>
@@ -645,17 +645,17 @@ function TableCard({
             </tbody>
           </table>
           {table.rows.length === 0 && removedRows.length === 0 ? (
-            <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-zinc-400">
+            <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-zinc-400 dark:text-zinc-500">
               <PlusCircle className="h-3.5 w-3.5" /> no rows yet
             </p>
           ) : q && visibleRows.length === 0 && removedRows.length === 0 ? (
-            <p className="px-3 py-3 text-xs text-zinc-400">
+            <p className="px-3 py-3 text-xs text-zinc-400 dark:text-zinc-500">
               no rows match “{filter.trim()}”
             </p>
           ) : null}
         </div>
       ) : (
-        <p className="px-3 py-3 text-xs text-zinc-400">empty table</p>
+        <p className="px-3 py-3 text-xs text-zinc-400 dark:text-zinc-500">empty table</p>
       )}
     </div>
   );
@@ -724,7 +724,7 @@ export function SqlTablesView({
                   ? km.chipActive
                   : visited
                     ? km.chipIdle
-                    : "border-dashed border-zinc-200 bg-white text-zinc-400 hover:border-zinc-300 hover:text-zinc-500"
+                    : "border-dashed border-zinc-200 dark:border-zinc-800 bg-white text-zinc-400 dark:text-zinc-500 hover:border-zinc-300 hover:text-zinc-500 dark:bg-zinc-800 dark:hover:border-zinc-600 dark:hover:text-zinc-400"
               }`}
               title={s.desc}
               aria-label={`Jump to statement ${i + 1}: ${km.label}`}
@@ -743,23 +743,23 @@ export function SqlTablesView({
       </div>
 
       {/* current statement + affected rows */}
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900 dark:bg-emerald-950/40">
         <div className="flex items-center gap-2">
           <span
             className={`inline-block h-2 w-2 shrink-0 rounded-full ${meta.dot}`}
             aria-hidden
             title={meta.label}
           />
-          <code className="block min-w-0 flex-1 truncate font-mono text-xs font-medium text-zinc-800" title={step.sql}>
+          <code className="block min-w-0 flex-1 truncate font-mono text-xs font-medium text-zinc-800 dark:text-zinc-200" title={step.sql}>
             {step.sql}
           </code>
           {typeof step.affected === "number" && (
-            <span className="shrink-0 rounded-full bg-emerald-200/70 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800">
+            <span className="shrink-0 rounded-full bg-emerald-200/70 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
               {step.affected} row{step.affected === 1 ? "" : "s"}
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-[11px] text-emerald-700">{step.desc}</p>
+        <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">{step.desc}</p>
       </div>
 
       {/* query pipeline: chips or funnel, how rows flow through each clause */}
@@ -768,7 +768,7 @@ export function SqlTablesView({
           <div className="flex justify-end">
             <button
               onClick={() => setPlanMode((m) => (m === "chips" ? "funnel" : "chips"))}
-              className="flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-zinc-500 transition-colors hover:border-emerald-300 hover:text-emerald-700"
+              className="flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-800 bg-white px-2 py-0.5 text-[10px] font-semibold text-zinc-500 transition-colors hover:border-emerald-300 hover:text-emerald-700 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:border-emerald-700 dark:hover:text-emerald-300"
               aria-pressed={planMode === "funnel"}
               aria-label={planMode === "chips" ? "Switch query plan to funnel view" : "Switch query plan to chip view"}
               title={planMode === "chips" ? "Show the plan as a row-count funnel" : "Show the plan as compact chips"}
@@ -798,17 +798,17 @@ export function SqlTablesView({
       {/* tables */}
       <div className="min-h-0 flex-1 overflow-y-auto fc-scroll">
         <div className="mb-2 flex items-center gap-2 px-0.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
             database
           </span>
-          <span className="h-px flex-1 bg-zinc-100" aria-hidden />
-          <span className="font-mono text-[10px] font-semibold text-zinc-400">
+          <span className="h-px flex-1 bg-zinc-100 dark:bg-zinc-800" aria-hidden />
+          <span className="font-mono text-[10px] font-semibold text-zinc-400 dark:text-zinc-500">
             {step.db.length} table{step.db.length === 1 ? "" : "s"} · {totalRows} row
             {totalRows === 1 ? "" : "s"}
           </span>
         </div>
         {step.db.length === 0 && !dropped ? (
-          <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 text-sm text-zinc-400">
+          <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 text-sm dark:border-zinc-600 dark:bg-zinc-900/40 text-zinc-400 dark:text-zinc-500">
             <Database className="h-8 w-8" aria-hidden />
             Empty database — run a CREATE TABLE to get started
           </div>
@@ -824,15 +824,15 @@ export function SqlTablesView({
             ))}
             {dropped && (
               <div
-                className="rounded-xl border-2 border-dashed border-rose-300 bg-rose-50/60 p-3"
+                className="rounded-xl border-2 border-dashed border-rose-300 bg-rose-50/60 p-3 dark:border-rose-800 dark:bg-rose-950/40"
                 aria-label={`Dropped table ${dropped.name}`}
               >
                 <div className="mb-2 flex items-center gap-2">
                   <Trash2 className="h-4 w-4 text-rose-500" aria-hidden />
-                  <span className="font-mono text-sm font-semibold text-rose-600 line-through">
+                  <span className="font-mono text-sm font-semibold text-rose-600 dark:text-rose-400 line-through">
                     {dropped.name}
                   </span>
-                  <span className="ml-auto rounded-full bg-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                  <span className="ml-auto rounded-full bg-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-900/60 dark:text-rose-300">
                     dropped
                   </span>
                 </div>
@@ -840,7 +840,7 @@ export function SqlTablesView({
                   <thead>
                     <tr>
                       {dropped.columns.map((c) => (
-                        <th key={c} className="border-b border-rose-200 px-3 py-1.5 text-left text-rose-400">
+                        <th key={c} className="border-b border-rose-200 px-3 py-1.5 text-left dark:border-rose-900 text-rose-400">
                           {c}
                         </th>
                       ))}
@@ -852,7 +852,7 @@ export function SqlTablesView({
                         {row.map((cell, ci) => (
                           <td
                             key={ci}
-                            className="border-b border-rose-100 px-3 py-1.5 text-rose-400 line-through"
+                            className="border-b border-rose-100 dark:border-rose-900 px-3 py-1.5 text-rose-400 line-through"
                           >
                             {fmtCell(cell)}
                           </td>

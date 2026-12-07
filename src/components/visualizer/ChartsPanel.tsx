@@ -51,7 +51,7 @@ function HeatmapChart({
   }, [heatmap, stepIdx]);
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white p-2">
+    <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white p-2 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="flex flex-col gap-[3px]">
         {heatmap.lines.map((line) => (
           <div key={line} className="flex items-center gap-1.5">
@@ -62,8 +62,8 @@ function HeatmapChart({
                     c === curCol &&
                     heatmap.cells.has(`${line}:${c}`),
                 )
-                  ? "font-bold text-emerald-700"
-                  : "text-zinc-400"
+                  ? "font-bold text-emerald-700 dark:text-emerald-400"
+                  : "text-zinc-400 dark:text-zinc-500"
               }`}
             >
               L{line}
@@ -79,7 +79,7 @@ function HeatmapChart({
                     type="button"
                     disabled={!cell}
                     onClick={() => onJump(b.start)}
-                    className={`chart-cell h-3.5 flex-1 min-w-[6px] rounded-[3px] ${isCurrent ? "ring-1 ring-emerald-600 ring-offset-0" : ""}`}
+                    className={`chart-cell h-3.5 flex-1 min-w-[6px] rounded-[3px] ${isCurrent ? "ring-1 ring-emerald-600 dark:ring-emerald-400 ring-offset-0" : ""}`}
                     style={{
                       backgroundColor: cell
                         ? HEAT_COLORS[cell.kind]
@@ -104,13 +104,13 @@ function HeatmapChart({
         ))}
       </div>
       {heatmap.linesTruncated > 0 && (
-        <p className="mt-1.5 text-[10px] text-zinc-400">
+        <p className="mt-1.5 text-[10px] text-zinc-400 dark:text-zinc-500">
           +{heatmap.linesTruncated} more line{heatmap.linesTruncated === 1 ? "" : "s"} not shown
         </p>
       )}
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
         {(["decision", "output", "error", "process"] as HeatKind[]).map((k) => (
-          <span key={k} className="flex items-center gap-1 text-[10px] text-zinc-500">
+          <span key={k} className="flex items-center gap-1 text-[10px] text-zinc-500 dark:text-zinc-400">
             <span
               className="inline-block h-2.5 w-2.5 rounded-sm"
               style={{ backgroundColor: HEAT_COLORS[k] }}
@@ -170,17 +170,17 @@ function VarSparkline({
     >
       {/* full history, dimmed */}
       {segs.map((pts, i) => (
-        <polyline key={`full-${i}`} points={pts} fill="none" stroke="#e4e4e7" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+        <polyline key={`full-${i}`} points={pts} fill="none" className="stroke-zinc-200 dark:stroke-zinc-700" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
       ))}
       {/* played portion */}
       {playedSegs.map((pts, i) => (
-        <polyline key={`played-${i}`} points={pts} fill="none" stroke="#059669" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        <polyline key={`played-${i}`} points={pts} fill="none" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
       ))}
       {/* current value marker */}
       {cur != null && (
         <g className="chart-marker" transform={`translate(${x(Math.min(stepIdx, series.points.length - 1))} ${y(cur)})`}>
-          <circle r="4" fill="#059669" />
-          <circle r="7" fill="none" stroke="#059669" strokeWidth="1.2" opacity="0.4" className="chart-marker-ring" />
+          <circle r="4" className="fill-emerald-600 dark:fill-emerald-400" />
+          <circle r="7" fill="none" className="chart-marker-ring stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.2" opacity="0.4" />
         </g>
       )}
     </svg>
@@ -214,19 +214,19 @@ function DepthChart({
       aria-label="Call stack depth over time"
     >
       {/* baseline */}
-      <line x1="4" y1={H - 6} x2={W - 4} y2={H - 6} stroke="#e4e4e7" strokeWidth="1" />
+      <line x1="4" y1={H - 6} x2={W - 4} y2={H - 6} className="stroke-zinc-200 dark:stroke-zinc-700" strokeWidth="1" />
       {/* full silhouette, dimmed */}
-      <polygon points={`4,${H - 6} ${fullPts} ${x(depth.length - 1).toFixed(1)},${H - 6}`} fill="#f4f4f5" />
+      <polygon points={`4,${H - 6} ${fullPts} ${x(depth.length - 1).toFixed(1)},${H - 6}`} className="fill-zinc-100 dark:fill-zinc-800" />
       {/* played area */}
       {n > 1 && (
-        <polygon points={`4,${H - 6} ${playedPts} ${x(n - 1).toFixed(1)},${H - 6}`} fill="#a7f3d0" opacity="0.55" />
+        <polygon points={`4,${H - 6} ${playedPts} ${x(n - 1).toFixed(1)},${H - 6}`} className="fill-emerald-200 dark:fill-emerald-800" opacity="0.55" />
       )}
       {n > 1 && (
-        <polyline points={playedPts} fill="none" stroke="#059669" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        <polyline points={playedPts} fill="none" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
       )}
       <g className="chart-marker" transform={`translate(${x(Math.min(stepIdx, depth.length - 1))} ${y(curD)})`}>
-        <circle r="4" fill="#059669" />
-        <circle r="7" fill="none" stroke="#059669" strokeWidth="1.2" opacity="0.4" className="chart-marker-ring" />
+        <circle r="4" className="fill-emerald-600 dark:fill-emerald-400" />
+        <circle r="7" fill="none" className="chart-marker-ring stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.2" opacity="0.4" />
       </g>
     </svg>
   );
@@ -259,22 +259,22 @@ function LineFreqChart({
                 const idx = steps.findIndex((st) => st.line === line);
                 if (idx >= 0) onJump(idx);
               }}
-              className={`flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-emerald-50 ${
-                isCurrent ? "bg-emerald-50" : ""
+              className={`flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-xs transition-colors hover:bg-emerald-50 dark:hover:bg-emerald-950/40 ${
+                isCurrent ? "bg-emerald-50 dark:bg-emerald-950/40" : ""
               }`}
               aria-label={`Jump to the first execution of line ${line}`}
               title={`Jump to first step on line ${line}`}
             >
-              <span className={`w-9 shrink-0 font-mono ${isCurrent ? "font-bold text-emerald-700" : "text-zinc-500"}`}>
+              <span className={`w-9 shrink-0 font-mono ${isCurrent ? "font-bold text-emerald-700 dark:text-emerald-400" : "text-zinc-500 dark:text-zinc-400"}`}>
                 L{line}
               </span>
-              <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100">
+              <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
                 <div
-                  className={`chart-bar h-full rounded-full ${isCurrent ? "bg-emerald-600" : "bg-zinc-400"}`}
+                  className={`chart-bar h-full rounded-full ${isCurrent ? "bg-emerald-600 dark:bg-emerald-400" : "bg-zinc-400 dark:bg-zinc-500"}`}
                   style={{ width: `${Math.max((hits / max) * 100, 6)}%` }}
                 />
               </div>
-              <span className="w-9 shrink-0 text-right font-mono text-zinc-400">{hits}×</span>
+              <span className="w-9 shrink-0 text-right font-mono text-zinc-400 dark:text-zinc-500">{hits}×</span>
             </button>
           </li>
         );
@@ -287,8 +287,8 @@ function LineFreqChart({
 
 function SectionTitle({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
   return (
-    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-600">
-      <span className="text-emerald-600" aria-hidden>
+    <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+      <span className="text-emerald-600 dark:text-emerald-400" aria-hidden>
         {icon}
       </span>
       {children}
@@ -305,10 +305,10 @@ export function ChartsPanel({ steps, stepIdx, nodeKind, onJump }: Props) {
 
   if (steps.length === 0) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center">
-        <Activity className="h-5 w-5 text-zinc-400" />
-        <p className="text-sm text-zinc-500">No execution data yet.</p>
-        <p className="text-xs text-zinc-400">
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center dark:border-zinc-600 dark:bg-zinc-900/40">
+        <Activity className="h-5 w-5 text-zinc-400 dark:text-zinc-500" />
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No execution data yet.</p>
+        <p className="text-xs text-zinc-400 dark:text-zinc-500">
           Visualize a program to unlock the activity heatmap, variable timelines and call-depth chart.
         </p>
       </div>
@@ -316,12 +316,12 @@ export function ChartsPanel({ steps, stepIdx, nodeKind, onJump }: Props) {
   }
 
   return (
-    <div className="max-h-[300px] min-h-[200px] w-full space-y-4 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll">
+    <div className="max-h-[300px] min-h-[200px] w-full space-y-4 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll dark:border-zinc-800">
       {/* line activity heatmap */}
       <section aria-label="Line activity heatmap">
         <SectionTitle icon={<Flame className="h-3.5 w-3.5" />}>
           Line activity heatmap
-          <span className="ml-1 font-normal text-zinc-400">· click a cell to jump</span>
+          <span className="ml-1 font-normal text-zinc-400 dark:text-zinc-500">· click a cell to jump</span>
         </SectionTitle>
         <div className="mt-1.5">
           <HeatmapChart heatmap={heatmap} stepIdx={stepIdx} onJump={onJump} />
@@ -333,14 +333,14 @@ export function ChartsPanel({ steps, stepIdx, nodeKind, onJump }: Props) {
         <section aria-label="Variable timelines">
           <SectionTitle icon={<ChartSpline className="h-3.5 w-3.5" />}>
             Variable timelines
-            <span className="ml-1 font-normal text-zinc-400">· green = played so far</span>
+            <span className="ml-1 font-normal text-zinc-400 dark:text-zinc-500">· green = played so far</span>
           </SectionTitle>
           <div className="mt-1.5 space-y-2.5">
             {varSeries.map((s) => (
-              <div key={s.name} className="rounded-lg border border-zinc-200 bg-white p-2">
+              <div key={s.name} className="rounded-lg border border-zinc-200 bg-white p-2 dark:border-zinc-800 dark:bg-zinc-900">
                 <div className="mb-1 flex items-center justify-between text-[11px]">
-                  <code className="font-mono font-semibold text-zinc-700">{s.name}</code>
-                  <span className="font-mono text-zinc-400">
+                  <code className="font-mono font-semibold text-zinc-700 dark:text-zinc-200">{s.name}</code>
+                  <span className="font-mono text-zinc-400 dark:text-zinc-500">
                     min {s.min} · max {s.max}
                   </span>
                 </div>
@@ -357,9 +357,9 @@ export function ChartsPanel({ steps, stepIdx, nodeKind, onJump }: Props) {
           <SectionTitle icon={<Layers3 className="h-3.5 w-3.5" />}>
             Call stack depth
           </SectionTitle>
-          <div className="mt-1.5 rounded-lg border border-zinc-200 bg-white p-2">
+          <div className="mt-1.5 rounded-lg border border-zinc-200 bg-white p-2 dark:border-zinc-800 dark:bg-zinc-900">
             <DepthChart depth={depth} stepIdx={stepIdx} />
-            <p className="mt-1 text-[10px] text-zinc-400">
+            <p className="mt-1 text-[10px] text-zinc-400 dark:text-zinc-500">
               depth {depth[Math.min(stepIdx, depth.length - 1)]} · max {Math.max(...depth)}
             </p>
           </div>
@@ -372,7 +372,7 @@ export function ChartsPanel({ steps, stepIdx, nodeKind, onJump }: Props) {
           <SectionTitle icon={<Activity className="h-3.5 w-3.5" />}>
             Hottest lines
           </SectionTitle>
-          <div className="mt-1.5 rounded-lg border border-zinc-200 bg-white p-2.5">
+          <div className="mt-1.5 rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900">
             <LineFreqChart rows={lineFreq} steps={steps} stepIdx={stepIdx} onJump={onJump} />
           </div>
         </section>

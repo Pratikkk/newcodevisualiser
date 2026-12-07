@@ -187,11 +187,11 @@ export function CodeEditor({
   }, [onChange, onVisualize, readOnly]);
 
   return (
-    <div className="relative flex-1 min-h-0 flex rounded-lg border border-zinc-200 bg-white overflow-hidden font-mono text-[13px]">
+    <div className="relative flex-1 min-h-0 flex rounded-lg border border-zinc-200 bg-white overflow-hidden font-mono text-[13px] dark:border-zinc-800 dark:bg-zinc-900">
       {/* gutter: line numbers double as breakpoint toggles */}
       <div
         ref={gutterRef}
-        className="w-11 shrink-0 overflow-hidden bg-zinc-50 border-r border-zinc-200 text-right select-none py-3"
+        className="w-11 shrink-0 overflow-hidden bg-zinc-50 border-r border-zinc-200 text-right select-none py-3 dark:border-zinc-800 dark:bg-zinc-950/40"
         aria-label="Line numbers — click to toggle breakpoints"
       >
         {lines.map((_, i) => {
@@ -208,17 +208,17 @@ export function CodeEditor({
               title={onToggleBreakpoint ? `Line ${ln} — click to toggle breakpoint` : `Line ${ln}`}
               className={`group relative block w-full pr-2 leading-[22px] text-[11px] transition-colors ${
                 isError
-                  ? "text-rose-600 font-bold"
+                  ? "text-rose-600 font-bold dark:text-rose-400"
                   : isActive
-                    ? "text-emerald-600 font-bold"
-                    : "text-zinc-400 hover:text-zinc-600"
-              } ${onToggleBreakpoint ? "hover:bg-rose-50" : ""}`}
+                    ? "text-emerald-600 font-bold dark:text-emerald-400"
+                    : "text-zinc-400 hover:text-zinc-600 dark:text-zinc-600 dark:hover:text-zinc-400"
+              } ${onToggleBreakpoint ? "hover:bg-rose-50 dark:hover:bg-rose-950/40" : ""}`}
               aria-label={`Toggle breakpoint on line ${ln}`}
               aria-pressed={hasBp}
             >
               {hasBp && (
                 <span
-                  className="absolute left-1 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-rose-500 shadow-sm"
+                  className="absolute left-1 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-rose-500 shadow-sm dark:bg-rose-500"
                   aria-hidden="true"
                 />
               )}
@@ -231,14 +231,14 @@ export function CodeEditor({
         {/* active line highlight */}
         {activeLine != null && (
           <div
-            className="absolute left-0 right-0 bg-emerald-100/70 border-y border-emerald-300 pointer-events-none transition-all duration-200"
+            className="absolute left-0 right-0 bg-emerald-100/70 border-y border-emerald-300 pointer-events-none transition-all duration-200 dark:bg-emerald-950/40 dark:border-emerald-800"
             style={{ top: 12 + (activeLine - 1) * LINE_H, height: LINE_H }}
             aria-hidden="true"
           />
         )}
         {errorLine != null && (
           <div
-            className="absolute left-0 right-0 bg-rose-100/70 border-y border-rose-300 pointer-events-none"
+            className="absolute left-0 right-0 bg-rose-100/70 border-y border-rose-300 pointer-events-none dark:bg-rose-950/40 dark:border-rose-800"
             style={{ top: 12 + (errorLine - 1) * LINE_H, height: LINE_H }}
             aria-hidden="true"
           />
@@ -251,7 +251,7 @@ export function CodeEditor({
           onScroll={handleScroll}
           spellCheck={false}
           aria-label="Code editor"
-          className="relative w-full h-full min-h-[240px] resize-none bg-transparent outline-none p-3 leading-[22px] text-zinc-800 placeholder:text-zinc-300"
+          className="relative w-full h-full min-h-[240px] resize-none bg-transparent outline-none p-3 leading-[22px] text-zinc-800 placeholder:text-zinc-300 dark:text-zinc-100 dark:placeholder:text-zinc-600"
           placeholder={placeholder ?? "Paste your code here..."}
         />
       </div>

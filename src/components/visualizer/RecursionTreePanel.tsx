@@ -58,19 +58,19 @@ function TreeNodeRow({ call, depth, childNodes, stepIdx, activeId, collapsed, su
         data-call-id={call.id}
         data-active={isActive || undefined}
         className={`relative rounded-lg border px-2.5 py-1.5 transition-colors ${
-          depth > 0 ? "before:absolute before:-left-4 before:top-1/2 before:h-px before:w-4 before:bg-zinc-300" : ""
+          depth > 0 ? "before:absolute before:-left-4 before:top-1/2 before:h-px before:w-4 before:bg-zinc-300 dark:before:bg-zinc-600" : ""
         } ${
           isActive
-            ? "border-emerald-400 bg-emerald-50 shadow-sm ring-1 ring-emerald-300"
+            ? "border-emerald-400 bg-emerald-50 shadow-sm ring-1 ring-emerald-300 dark:border-emerald-500 dark:bg-emerald-950/40 dark:ring-emerald-700"
             : returned
-              ? "border-zinc-200 bg-zinc-50 hover:border-zinc-300"
-              : "border-amber-300 bg-amber-50 hover:border-amber-400"
+              ? "border-zinc-200 bg-zinc-50 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/40 dark:hover:border-zinc-600"
+              : "border-amber-300 bg-amber-50 hover:border-amber-400 dark:border-amber-800 dark:bg-amber-950/40 dark:hover:border-amber-600"
         }`}
         style={{ maxWidth: "fit-content" }}
       >
         <div className="flex flex-wrap items-center gap-2">
           <button
-            className="font-mono text-xs font-semibold text-zinc-700 hover:text-emerald-700 hover:underline underline-offset-2"
+            className="font-mono text-xs font-semibold text-zinc-700 hover:text-emerald-700 hover:underline underline-offset-2 dark:text-zinc-200 dark:hover:text-emerald-400"
             onClick={() => onJump(call.enterStep)}
             title={`Jump to where ${call.fn}() was called (step ${call.enterStep + 1})`}
           >
@@ -78,21 +78,21 @@ function TreeNodeRow({ call, depth, childNodes, stepIdx, activeId, collapsed, su
           </button>
           {returned ? (
             <button
-              className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 hover:bg-rose-200"
+              className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 hover:bg-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-900/50"
               onClick={() => onJump(call.exitStep as number)}
               title={`Jump to where ${call.fn}() returned (step ${(call.exitStep as number) + 1})`}
             >
               → {call.ret ?? "void"}
             </button>
           ) : (
-            <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">running</span>
+            <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">running</span>
           )}
           {isActive && (
-            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white">current</span>
+            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white dark:bg-emerald-500 dark:text-emerald-950">current</span>
           )}
           {hasChildren && (
             <button
-              className="flex items-center gap-0.5 rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:border-zinc-300 hover:text-zinc-700"
+              className="flex items-center gap-0.5 rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:text-zinc-200"
               onClick={() => onToggle(call.id)}
               aria-expanded={!isCollapsed}
               aria-label={isCollapsed ? `Expand ${hidden} calls under ${call.fn}` : `Collapse calls under ${call.fn}`}
@@ -105,7 +105,7 @@ function TreeNodeRow({ call, depth, childNodes, stepIdx, activeId, collapsed, su
         </div>
       </div>
       {hasChildren && !isCollapsed && (
-        <div className="ml-[14px] space-y-1.5 border-l-2 border-zinc-200 pl-4 pt-1.5">
+        <div className="ml-[14px] space-y-1.5 border-l-2 border-zinc-200 pl-4 pt-1.5 dark:border-zinc-800">
           {childNodes.map((c) => render(c, depth + 1))}
         </div>
       )}
@@ -168,10 +168,10 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
 
   if (visible.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center">
-        <Network className="h-5 w-5 text-zinc-400" />
-        <p className="text-sm text-zinc-500">No function calls yet.</p>
-        <p className="text-xs text-zinc-400">
+      <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 p-6 text-center dark:border-zinc-600 dark:bg-zinc-900/40">
+        <Network className="h-5 w-5 text-zinc-400 dark:text-zinc-500" />
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No function calls yet.</p>
+        <p className="text-xs text-zinc-400 dark:text-zinc-500">
           Step into a function to grow the call tree — great for watching recursion unfold.
         </p>
       </div>
@@ -201,22 +201,22 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
   const roots = byParent.get(null) ?? [];
 
   return (
-    <div className="flex min-h-[200px] w-full flex-col rounded-lg border border-zinc-200 xl:h-full">
+    <div className="flex min-h-[200px] w-full flex-col rounded-lg border border-zinc-200 xl:h-full dark:border-zinc-800">
       {/* toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
-          <span className="font-medium text-zinc-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-3 py-2 dark:border-zinc-800/70">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+          <span className="font-medium text-zinc-600 dark:text-zinc-300">
             {visible.length} call{visible.length === 1 ? "" : "s"}
           </span>
           <span aria-hidden>·</span>
           <span>depth {maxDepth}</span>
           {maxDepth > 1 && (
-            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
               recursive
             </span>
           )}
           {[...fnCounts.entries()].map(([fn, n]) => (
-            <span key={fn} className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+            <span key={fn} className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
               {fn}: {n}
             </span>
           ))}
@@ -225,7 +225,7 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-zinc-500"
+            className="h-7 w-7 text-zinc-500 dark:text-zinc-400"
             onClick={() => setCollapsed(new Set(visible.map((c) => c.id)))}
             aria-label="Collapse all subtrees"
             title="Collapse all"
@@ -235,18 +235,18 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-zinc-500"
+            className="h-7 w-7 text-zinc-500 dark:text-zinc-400"
             onClick={() => setCollapsed(new Set())}
             aria-label="Expand all subtrees"
             title="Expand all"
           >
             <ChevronsUpDown className="h-3.5 w-3.5" />
           </Button>
-          <div className="mx-1 h-4 w-px bg-zinc-200" aria-hidden />
+          <div className="mx-1 h-4 w-px bg-zinc-200 dark:bg-zinc-700" aria-hidden />
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-zinc-500"
+            className="h-7 w-7 text-zinc-500 dark:text-zinc-400"
             onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.15) * 100) / 100))}
             disabled={zoom <= 0.6}
             aria-label="Zoom out"
@@ -257,7 +257,7 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-zinc-500"
+            className="h-7 w-7 text-zinc-500 dark:text-zinc-400"
             onClick={() => setZoom(1)}
             aria-label="Reset zoom"
             title="Reset zoom"
@@ -267,7 +267,7 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-zinc-500"
+            className="h-7 w-7 text-zinc-500 dark:text-zinc-400"
             onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.15) * 100) / 100))}
             disabled={zoom >= 1.5}
             aria-label="Zoom in"
@@ -289,7 +289,7 @@ export function RecursionTreePanel({ calls, stepIdx, onJump }: Props) {
         </div>
       </div>
 
-      <div className="border-t border-zinc-100 px-3 py-1.5 text-[10px] text-zinc-400">
+      <div className="border-t border-zinc-100 px-3 py-1.5 text-[10px] text-zinc-400 dark:border-zinc-800/70 dark:text-zinc-500">
         Click a call to jump where it started · click a return chip to jump to the result · chevron folds a subtree
       </div>
     </div>

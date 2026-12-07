@@ -29,21 +29,21 @@ function tickColor(
   if (step.error) return "bg-rose-500";
   if (isBreakpoint) return "bg-amber-500";
   if (step.output != null || step.desc.startsWith("print")) return "bg-emerald-500";
-  if (step.nodeId === "__end__") return "bg-zinc-800";
+  if (step.nodeId === "__end__") return "bg-zinc-800 dark:bg-zinc-300";
   switch (nodeKind) {
     case "decision":
       return "bg-violet-500";
     case "io":
       return "bg-emerald-400";
     case "return":
-      return "bg-zinc-700";
+      return "bg-zinc-700 dark:bg-zinc-400";
     case "break":
     case "continue":
       return "bg-rose-400";
     case "start":
-      return "bg-zinc-800";
+      return "bg-zinc-800 dark:bg-zinc-300";
     default:
-      return "bg-zinc-400";
+      return "bg-zinc-400 dark:bg-zinc-500";
   }
 }
 
@@ -137,8 +137,8 @@ export function TimelineScrubber({
             ? `Step ${Math.min(stepIdx, max) + 1} of ${total}: ${steps[Math.min(stepIdx, max)]?.desc ?? ""}`
             : undefined
         }
-        className={`relative h-9 touch-none rounded-lg bg-zinc-100/70 ring-1 ring-inset ring-zinc-200/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-          single ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-zinc-100"
+        className={`relative h-9 touch-none rounded-lg bg-zinc-100/70 ring-1 ring-inset ring-zinc-200/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:bg-zinc-800/50 dark:ring-zinc-700/80 ${
+          single ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800"
         }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -150,7 +150,7 @@ export function TimelineScrubber({
         }}
       >
         {/* base rail */}
-        <div className="pointer-events-none absolute inset-x-2 top-1/2 h-1 -translate-y-1/2 rounded-full bg-zinc-200" />
+        <div className="pointer-events-none absolute inset-x-2 top-1/2 h-1 -translate-y-1/2 rounded-full bg-zinc-200 dark:bg-zinc-700" />
 
         {/* played progress fill */}
         {!single && (
@@ -168,7 +168,7 @@ export function TimelineScrubber({
           outputIdxs.map((i) => (
             <span
               key={`out-${i}`}
-              className="pointer-events-none absolute top-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-emerald-500 ring-1 ring-white"
+              className="pointer-events-none absolute top-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-emerald-500 ring-1 ring-white dark:ring-zinc-950"
               style={{ left: `calc(8px + ${(i / max) * 100}% * (100% - 16px) / 100%)` }}
               aria-hidden
             />
@@ -179,7 +179,7 @@ export function TimelineScrubber({
           breakpointIdxs.map((i) => (
             <span
               key={`bp-${i}`}
-              className="pointer-events-none absolute bottom-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-amber-500 ring-1 ring-white"
+              className="pointer-events-none absolute bottom-0.5 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-amber-500 ring-1 ring-white dark:ring-zinc-950"
               style={{ left: `calc(8px + ${(i / max) * 100}% * (100% - 16px) / 100%)` }}
               aria-hidden
             />
@@ -207,7 +207,7 @@ export function TimelineScrubber({
         {/* playhead */}
         {!single && (
           <span
-            className="pointer-events-none absolute top-1/2 h-6 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-zinc-900 shadow-sm ring-2 ring-zinc-900/10"
+            className="pointer-events-none absolute top-1/2 h-6 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-zinc-900 shadow-sm ring-2 ring-zinc-900/10 dark:bg-zinc-100 dark:ring-zinc-100/10"
             style={{ left: `calc(8px + ${playedPct}% * (100% - 16px) / 100%)` }}
             aria-hidden
           />
@@ -220,7 +220,7 @@ export function TimelineScrubber({
             aria-hidden
           >
             <div
-              className="absolute -translate-x-1/2 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-[10px] text-zinc-600 shadow-md"
+              className="absolute -translate-x-1/2 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-2 py-1 font-mono text-[10px] text-zinc-600 shadow-md dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
               style={{
                 left: `clamp(60px, calc(8px + ${hoverPct}% * (100% - 16px) / 100%), calc(100% - 60px))`,
                 maxWidth: "min(70vw, 480px)",
@@ -228,7 +228,7 @@ export function TimelineScrubber({
                 textOverflow: "ellipsis",
               }}
             >
-              <span className="mr-1 rounded bg-zinc-100 px-1 font-bold text-zinc-700">
+              <span className="mr-1 rounded bg-zinc-100 px-1 font-bold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
                 {hoverIdx! + 1}
               </span>
               {hoverStep.desc}
@@ -239,9 +239,9 @@ export function TimelineScrubber({
 
       {/* legend */}
       {total > 1 && (
-        <div className="mt-0.5 hidden items-center gap-3 px-1 text-[9px] font-medium uppercase tracking-wide text-zinc-400 md:flex">
+        <div className="mt-0.5 hidden items-center gap-3 px-1 text-[9px] font-medium uppercase tracking-wide text-zinc-400 md:flex dark:text-zinc-500">
           <span className="flex items-center gap-1">
-            <span className="inline-block h-2 w-[3px] rounded-full bg-zinc-400" aria-hidden /> step
+            <span className="inline-block h-2 w-[3px] rounded-full bg-zinc-400 dark:bg-zinc-500" aria-hidden /> step
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block h-2 w-[3px] rounded-full bg-emerald-500" aria-hidden /> print
@@ -255,7 +255,7 @@ export function TimelineScrubber({
           <span className="flex items-center gap-1">
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden /> output
           </span>
-          <span className="ml-auto hidden whitespace-nowrap normal-case tracking-normal text-zinc-300 2xl:inline">
+          <span className="ml-auto hidden whitespace-nowrap normal-case tracking-normal text-zinc-300 2xl:inline dark:text-zinc-600">
             drag to scrub
           </span>
         </div>

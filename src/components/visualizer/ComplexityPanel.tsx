@@ -16,10 +16,10 @@ import {
 } from "@/lib/complexity";
 
 const TIER_STYLES: Record<string, string> = {
-  fast: "text-emerald-700 bg-emerald-50 border-emerald-200",
-  ok: "text-amber-700 bg-amber-50 border-amber-200",
-  slow: "text-orange-700 bg-orange-50 border-orange-200",
-  danger: "text-red-700 bg-red-50 border-red-200",
+  fast: "text-emerald-700 bg-emerald-50 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-900",
+  ok: "text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-300 dark:bg-amber-950/40 dark:border-amber-900",
+  slow: "text-orange-700 bg-orange-50 border-orange-200 dark:text-orange-300 dark:bg-orange-950/40 dark:border-orange-900",
+  danger: "text-red-700 bg-red-50 border-red-200 dark:text-red-300 dark:bg-red-950/40 dark:border-red-900",
 };
 
 // reference curves shown in the growth chart
@@ -145,31 +145,31 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
   };
 
   return (
-    <div className="max-h-[300px] min-h-[200px] w-full overflow-y-auto rounded-lg border border-zinc-200 p-4 xl:max-h-none xl:h-full fc-scroll">
+    <div className="max-h-[300px] min-h-[200px] w-full overflow-y-auto rounded-lg border border-zinc-200 p-4 dark:border-zinc-800 xl:max-h-none xl:h-full fc-scroll">
       {/* -------- estimate header -------- */}
-      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-900 dark:bg-emerald-950/40">
         <div className="flex items-center gap-2">
-          <Gauge className="h-4 w-4 shrink-0 text-emerald-600" />
+          <Gauge className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           {report.estimate ? (
-            <span className="font-mono text-base font-bold text-emerald-800">{report.estimate}</span>
+            <span className="font-mono text-base font-bold text-emerald-800 dark:text-emerald-300">{report.estimate}</span>
           ) : (
-            <span className="text-sm text-emerald-800">estimate unavailable</span>
+            <span className="text-sm text-emerald-800 dark:text-emerald-300">estimate unavailable</span>
           )}
-          <span className="text-[11px] font-medium text-emerald-700">estimated time complexity</span>
+          <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">estimated time complexity</span>
         </div>
-        <p className="mt-1 text-[11px] leading-snug text-emerald-800/80">{report.basis}.</p>
+        <p className="mt-1 text-[11px] leading-snug text-emerald-800/80 dark:text-emerald-300/80">{report.basis}.</p>
         {report.recursion && (
-          <p className="mt-0.5 text-[11px] leading-snug text-emerald-800/80">Recursion: {report.recursion}.</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-emerald-800/80 dark:text-emerald-300/80">Recursion: {report.recursion}.</p>
         )}
       </div>
 
       {/* -------- growth curve chart -------- */}
       {cls && (
         <div className="mt-4">
-          <p className="mb-1.5 text-xs font-medium text-zinc-500">
+          <p className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
             Growth of work as input size n increases (log scale)
           </p>
-          <div className="rounded-lg border border-zinc-200 bg-white p-2">
+          <div className="rounded-lg border border-zinc-200 bg-white p-2 dark:border-zinc-800 dark:bg-zinc-900">
             <svg viewBox="0 0 300 130" className="h-32 w-full" role="img" aria-label="Complexity growth chart">
               {[0, 3, 6, 9].map((logv) => (
                 <g key={logv}>
@@ -178,10 +178,10 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
                     x2="294"
                     y1={8 + (1 - logv / Y_MAX_LOG) * 114}
                     y2={8 + (1 - logv / Y_MAX_LOG) * 114}
-                    stroke="#e4e4e7"
+                    className="stroke-zinc-200 dark:stroke-zinc-700"
                     strokeWidth="0.5"
                   />
-                  <text x="296" y={10 + (1 - logv / Y_MAX_LOG) * 114} fontSize="6" fill="#a1a1aa" textAnchor="end">
+                  <text x="296" y={10 + (1 - logv / Y_MAX_LOG) * 114} fontSize="6" className="fill-zinc-400 dark:fill-zinc-500" textAnchor="end">
                     1e{logv}
                   </text>
                 </g>
@@ -191,11 +191,14 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
                   key={c.cls}
                   points={c.points}
                   fill="none"
-                  stroke={c.active ? "#059669" : "#d4d4d8"}
                   strokeWidth={c.active ? 2.2 : 1}
                   strokeLinejoin="round"
                   pathLength={c.active && !reducedMotion ? 1 : undefined}
-                  className={c.active && !reducedMotion ? "curve-draw" : undefined}
+                  className={`${c.active && !reducedMotion ? "curve-draw" : ""} ${
+                    c.active
+                      ? "stroke-emerald-600 dark:stroke-emerald-400"
+                      : "stroke-zinc-300 dark:stroke-zinc-600"
+                  }`}
                 />
               ))}
               {/* consumed work overlay: solid line up to the run's current progress */}
@@ -203,7 +206,7 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
                 <polyline
                   points={consumedPointsStr}
                   fill="none"
-                  stroke="#047857"
+                  className="stroke-emerald-700 dark:stroke-emerald-300"
                   strokeWidth={2.8}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -217,7 +220,7 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
                     x2={6 + (n / MAX_N) * 288}
                     y1="4"
                     y2="126"
-                    stroke="#a1a1aa"
+                    className="stroke-zinc-400 dark:stroke-zinc-500"
                     strokeWidth="0.75"
                     strokeDasharray="3 2"
                   />
@@ -225,7 +228,7 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
                     cx={6 + (n / MAX_N) * 288}
                     cy={8 + (1 - Math.min(Math.log10(currentOps), Y_MAX_LOG) / Y_MAX_LOG) * 114}
                     r="3"
-                    fill="#059669"
+                    className="fill-emerald-600 dark:fill-emerald-400"
                   />
                 </g>
               )}
@@ -238,14 +241,14 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
                   }}
                   aria-hidden
                 >
-                  <circle r={7} fill="#059669" opacity={0.25} className="chart-marker" />
-                  <circle r={3.5} fill="#047857" stroke="#ffffff" strokeWidth={1.2} />
+                  <circle r={7} opacity={0.25} className="chart-marker fill-emerald-600 dark:fill-emerald-400" />
+                  <circle r={3.5} strokeWidth={1.2} className="fill-emerald-700 dark:fill-emerald-300 stroke-background" />
                 </g>
               )}
             </svg>
             {progressPoint && (
               <div
-                className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-emerald-700"
+                className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
                 aria-live="polite"
               >
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden />
@@ -259,7 +262,7 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
               {REFERENCE_CLASSES.map((c) => (
                 <span
                   key={c}
-                  className={`font-mono text-[10px] ${cls === c ? "font-bold text-emerald-700" : "text-zinc-400"}`}
+                  className={`font-mono text-[10px] ${cls === c ? "font-bold text-emerald-700 dark:text-emerald-300" : "text-zinc-400 dark:text-zinc-500"}`}
                 >
                   {REFERENCE_LABELS[c]}
                 </span>
@@ -272,8 +275,8 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
       {/* -------- interactive input-size simulator -------- */}
       {cls && (
         <div className="mt-4">
-          <p className="mb-1.5 text-xs font-medium text-zinc-500">
-            Simulate an input of size <span className="font-mono font-semibold text-zinc-700">n = {n}</span>
+          <p className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            Simulate an input of size <span className="font-mono font-semibold text-zinc-700 dark:text-zinc-200">n = {n}</span>
           </p>
           <Slider
             value={[n]}
@@ -301,37 +304,37 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
       {/* -------- growth table -------- */}
       {cls && (
         <div className="mt-4">
-          <p className="mb-1.5 text-xs font-medium text-zinc-500">Projected cost at common input sizes</p>
-          <div className="overflow-hidden rounded-lg border border-zinc-200">
+          <p className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">Projected cost at common input sizes</p>
+          <div className="overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="bg-zinc-50 text-zinc-500">
+                <tr className="bg-zinc-50 text-zinc-500 dark:bg-zinc-900/40 dark:text-zinc-400">
                   <th className="px-2.5 py-1.5 font-medium">n</th>
                   <th className="px-2.5 py-1.5 font-medium">Operations</th>
                   <th className="px-2.5 py-1.5 font-medium">Runtime</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100 font-mono">
+              <tbody className="divide-y divide-zinc-100 font-mono dark:divide-zinc-800">
                 {growthRows.map(({ size, ops }) => (
                   <tr key={size}>
-                    <td className="px-2.5 py-1.5 text-zinc-600">{size.toLocaleString()}</td>
+                    <td className="px-2.5 py-1.5 text-zinc-600 dark:text-zinc-300">{size.toLocaleString()}</td>
                     <td className="px-2.5 py-1.5">
                       <span
                         className={`rounded px-1.5 py-0.5 ${
                           tier === null
                             ? ""
                             : {
-                                fast: "bg-emerald-50 text-emerald-700",
-                                ok: "bg-amber-50 text-amber-700",
-                                slow: "bg-orange-50 text-orange-700",
-                                danger: "bg-red-50 text-red-700",
+                                fast: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
+                                ok: "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+                                slow: "bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300",
+                                danger: "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300",
                               }[opsTier(ops)]
                         }`}
                       >
                         {formatOps(ops)}
                       </span>
                     </td>
-                    <td className={`px-2.5 py-1.5 ${tier === null ? "text-zinc-600" : TIER_STYLES[opsTier(ops)].split(" ")[0]}`}>
+                    <td className={`px-2.5 py-1.5 ${tier === null ? "text-zinc-600 dark:text-zinc-300" : TIER_STYLES[opsTier(ops)].split(" ")[0]}`}>
                       {formatTime(ops)}
                     </td>
                   </tr>
@@ -344,30 +347,30 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
 
       {/* -------- measured profile -------- */}
       <div className="mt-4">
-        <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
-          <FlaskConical className="h-3.5 w-3.5 text-zinc-400" />
+        <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+          <FlaskConical className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
           Measured on this run
         </p>
         <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-            <div className="font-mono text-lg font-semibold text-zinc-800">{report.measured.steps}</div>
-            <div className="text-[11px] text-zinc-500">steps</div>
+          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center dark:border-zinc-800/70 dark:bg-zinc-900/40">
+            <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{report.measured.steps}</div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">steps</div>
           </div>
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-            <div className="font-mono text-lg font-semibold text-zinc-800">{report.measured.calls}</div>
-            <div className="text-[11px] text-zinc-500">function calls</div>
+          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center dark:border-zinc-800/70 dark:bg-zinc-900/40">
+            <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{report.measured.calls}</div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">function calls</div>
           </div>
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-            <div className="font-mono text-lg font-semibold text-zinc-800">{report.measured.maxCallDepth}</div>
-            <div className="text-[11px] text-zinc-500">max call depth</div>
+          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center dark:border-zinc-800/70 dark:bg-zinc-900/40">
+            <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{report.measured.maxCallDepth}</div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">max call depth</div>
           </div>
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center">
-            <div className="font-mono text-lg font-semibold text-zinc-800">{report.measured.uniqueLines}</div>
-            <div className="text-[11px] text-zinc-500">lines executed</div>
+          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 text-center dark:border-zinc-800/70 dark:bg-zinc-900/40">
+            <div className="font-mono text-lg font-semibold text-zinc-800 dark:text-zinc-200">{report.measured.uniqueLines}</div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400">lines executed</div>
           </div>
         </div>
         {report.measured.steps === 0 && (
-          <p className="mt-1.5 text-[11px] text-zinc-400">Run the visualization to measure real execution counts.</p>
+          <p className="mt-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">Run the visualization to measure real execution counts.</p>
         )}
       </div>
 
@@ -376,16 +379,16 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
         <Button
           size="sm"
           variant="outline"
-          className="w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+          className="w-full border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
           onClick={explainWithAi}
           disabled={explaining}
         >
           {explaining ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           {explaining ? "Thinking..." : "Explain this complexity with AI"}
         </Button>
-        {explainError && <p className="mt-2 text-xs text-red-600">{explainError}</p>}
+        {explainError && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{explainError}</p>}
         {explanation && (
-          <div className="prose prose-xs mt-3 max-w-none rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs leading-relaxed text-zinc-700 [&_li]:my-0 [&_p]:my-1 [&_strong]:text-zinc-800">
+          <div className="prose prose-xs mt-3 max-w-none rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs leading-relaxed text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/40 dark:text-zinc-200 dark:[&_strong]:text-zinc-200 [&_li]:my-0 [&_p]:my-1 [&_strong]:text-zinc-800">
             <ReactMarkdown>{explanation}</ReactMarkdown>
           </div>
         )}
