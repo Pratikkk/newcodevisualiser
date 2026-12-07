@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import { useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Loader2, Sparkles, Gauge, FlaskConical } from "lucide-react";
@@ -39,9 +40,15 @@ interface Props {
   code: string;
   language: string;
   report: ComplexityReport;
+  /** 0..1 fraction of the run completed (null when not started) */
+  runProgress?: number | null;
+  /** executed / total steps for the progress caption */
+  executedSteps?: number;
+  totalSteps?: number;
 }
 
-export function ComplexityPanel({ code, language, report }: Props) {
+export function ComplexityPanel({ code, language, report, runProgress = null, executedSteps, totalSteps }: Props) {
+  const reducedMotion = useReducedMotion();
   const [n, setN] = useState(12);
   const [explanation, setExplanation] = useState("");
   const [explaining, setExplaining] = useState(false);
@@ -71,15 +78,43 @@ export function ComplexityPanel({ code, language, report }: Props) {
       return padY + (1 - log / Y_MAX_LOG) * (H - 2 * padY);
     };
     return REFERENCE_CLASSES.map((c) => {
-      const pts: string[] = [];
+      const pts: [number, number][] = [];
       for (let v = 1; v <= MAX_N; v += 1) {
         const ops = opsForClass(c, v);
         if (Math.log10(ops) > Y_MAX_LOG) break; // curve leaves the chart
-        pts.push(`${x(v).toFixed(1)},${y(ops).toFixed(1)}`);
+        pts.push([x(v), y(ops)]);
       }
-      return { cls: c, points: pts.join(" "), active: cls === c };
+      return {
+        cls: c,
+        pts,
+        points: pts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" "),
+        active: cls === c,
+      };
     });
   }, [cls]);
+
+  // point on the active curve at the run's current progress (interpolated)
+  const progressPoint = useMemo(() => {
+    if (runProgress === null || runProgress <= 0) return null;
+    const activeCurve = curves.find((c) => c.active);
+    if (!activeCurve || activeCurve.pts.length < 2) return null;
+    const targetX = 6 + Math.min(runProgress, 1) * (300 - 12);
+    const pts = activeCurve.pts;
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1];
+      const [x1, y1] = pts[i];
+      if (targetX <= x1) {
+        const t = x1 === x0 ? 0 : (targetX - x0) / (x1 - x0);
+        return { x: targetX, y: y0 + t * (y1 - y0), consumedPts: pts.slice(0, i + 1) };
+      }
+    }
+    const [lx, ly] = pts[pts.length - 1];
+    return { x: lx, y: ly, consumedPts: pts };
+  }, [curves, runProgress]);
+
+  const consumedPointsStr = progressPoint
+    ? progressPoint.consumedPts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(" ")
+    : null;
 
   const explainWithAi = async () => {
     setExplaining(true);
@@ -159,8 +194,21 @@ export function ComplexityPanel({ code, language, report }: Props) {
                   stroke={c.active ? "#059669" : "#d4d4d8"}
                   strokeWidth={c.active ? 2.2 : 1}
                   strokeLinejoin="round"
+                  pathLength={c.active && !reducedMotion ? 1 : undefined}
+                  className={c.active && !reducedMotion ? "curve-draw" : undefined}
                 />
               ))}
+              {/* consumed work overlay: solid line up to the run's current progress */}
+              {consumedPointsStr && (
+                <polyline
+                  points={consumedPointsStr}
+                  fill="none"
+                  stroke="#047857"
+                  strokeWidth={2.8}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              )}
               {/* marker at slider n */}
               {currentOps !== null && Math.log10(currentOps) <= Y_MAX_LOG && (
                 <g>
@@ -181,7 +229,32 @@ export function ComplexityPanel({ code, language, report }: Props) {
                   />
                 </g>
               )}
+              {/* glowing "you are here" head that travels along the curve as the run progresses */}
+              {progressPoint && (
+                <g
+                  style={{
+                    transform: `translate(${progressPoint.x}px, ${progressPoint.y}px)`,
+                    transition: reducedMotion ? "none" : "transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)",
+                  }}
+                  aria-hidden
+                >
+                  <circle r={7} fill="#059669" opacity={0.25} className="chart-marker" />
+                  <circle r={3.5} fill="#047857" stroke="#ffffff" strokeWidth={1.2} />
+                </g>
+              )}
             </svg>
+            {progressPoint && (
+              <div
+                className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-emerald-700"
+                aria-live="polite"
+              >
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden />
+                work consumed so far:
+                {typeof executedSteps === "number" && typeof totalSteps === "number" && totalSteps > 0
+                  ? ` ${executedSteps}/${totalSteps} steps`
+                  : ` ${Math.round((runProgress ?? 0) * 100)}%`}
+              </div>
+            )}
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
               {REFERENCE_CLASSES.map((c) => (
                 <span

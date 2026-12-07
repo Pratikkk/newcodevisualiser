@@ -171,12 +171,12 @@ function QueryFunnel({ stages }: { stages: SqlPipelineStage[] }) {
                 </span>
                 <div className="relative h-5 min-w-0 flex-1">
                   <div
-                    className="sql-stage-in absolute inset-y-0 left-0 rounded bg-zinc-200/70"
+                    className="funnel-bar sql-stage-in absolute inset-y-0 left-0 rounded bg-zinc-200/70"
                     style={{ width: `${Math.max(inPct, 2)}%` }}
                     aria-hidden
                   />
                   <div
-                    className="sql-stage-in absolute inset-y-0 left-0 rounded bg-emerald-500/90"
+                    className="funnel-bar sql-stage-in absolute inset-y-0 left-0 rounded bg-emerald-500/90"
                     style={{ width: `${Math.max(outPct, 2)}%` }}
                     title={`${st.clause} (${st.detail}): ${st.rowsIn} rows in, ${st.rowsOut} rows out`}
                   />
@@ -286,7 +286,12 @@ function JoinFlow({ step }: { step: SqlStep }) {
           </code>
         )}
         <span className="ml-auto flex flex-wrap items-center gap-1">
-          {stat(join.pairs, "combined", "bg-violet-100 text-violet-700")}
+          <span
+            className="rounded-full bg-violet-100 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-700 soft-pulse"
+            aria-hidden
+          >
+            {join.pairs} combined
+          </span>
           {stat(join.matchedLeft, "matched", "bg-emerald-100 text-emerald-700")}
           {join.unmatchedLeft > 0 &&
             stat(
@@ -315,10 +320,39 @@ function JoinFlow({ step }: { step: SqlStep }) {
             )}
           </div>
         </div>
-        {/* arrow */}
+        {/* animated row-flow connector: pulses showing rows streaming between tables */}
         <div className="flex flex-col items-center gap-1 pt-4">
           <ArrowRight className="h-4 w-4 text-violet-400" aria-hidden />
-          <span className="hidden font-mono text-[9px] text-zinc-400 sm:inline">{join.type === "left" ? "LEFT" : "INNER"}</span>
+          <span className="hidden font-mono text-[9px] text-zinc-400 sm:inline">
+            {join.type === "left" ? "LEFT" : "INNER"}
+          </span>
+          <svg
+            width="36"
+            height="72"
+            viewBox="0 0 36 72"
+            className="hidden sm:block"
+            aria-hidden
+          >
+            <defs>
+              <marker id="join-flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#a78bfa" />
+              </marker>
+            </defs>
+            {[16, 36, 56].map((y, i) => (
+              <path
+                key={y}
+                d={`M 2 ${y} C 12 ${y}, 24 ${y}, 32 ${y}`}
+                fill="none"
+                stroke={i === 1 ? "#8b5cf6" : "#a78bfa"}
+                strokeWidth={i === 1 ? 2 : 1.4}
+                strokeLinecap="round"
+                markerEnd="url(#join-flow-arrow)"
+                className="join-flow-dash"
+                opacity={i === 1 ? 0.9 : 0.5}
+                style={{ animationDelay: `${i * 0.18}s` }}
+              />
+            ))}
+          </svg>
         </div>
         {/* right table rows */}
         <div className="min-w-0">

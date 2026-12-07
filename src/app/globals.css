@@ -282,6 +282,55 @@
   animation: fc-active-glow 1.6s ease-in-out infinite;
 }
 
+/* one-shot flash on the edge the execution just took */
+@keyframes fc-edge-last-flash {
+  0% {
+    filter: drop-shadow(0 0 3px rgba(4, 120, 87, 0.5));
+  }
+  35% {
+    filter: drop-shadow(0 0 10px rgba(4, 120, 87, 0.95));
+    stroke-width: 3.6;
+  }
+  100% {
+    filter: none;
+  }
+}
+.fc-edge-last {
+  animation: fc-edge-last-flash 0.75s ease-out;
+}
+/* loop-back edges flash amber: the execution jumped backwards */
+@keyframes fc-edge-last-loop-flash {
+  0% {
+    filter: drop-shadow(0 0 3px rgba(217, 119, 6, 0.5));
+  }
+  35% {
+    filter: drop-shadow(0 0 10px rgba(217, 119, 6, 0.95));
+    stroke-width: 3.6;
+  }
+  100% {
+    filter: none;
+  }
+}
+.fc-edge-last-loop {
+  animation: fc-edge-last-loop-flash 0.9s ease-out;
+}
+/* break edges flash rose: the execution escaped a loop */
+@keyframes fc-edge-last-break-flash {
+  0% {
+    filter: drop-shadow(0 0 3px rgba(225, 29, 72, 0.5));
+  }
+  35% {
+    filter: drop-shadow(0 0 10px rgba(225, 29, 72, 0.95));
+    stroke-width: 3.6;
+  }
+  100% {
+    filter: none;
+  }
+}
+.fc-edge-last-break {
+  animation: fc-edge-last-break-flash 0.9s ease-out;
+}
+
 /* ---------------------------------------------------------------------------
    Charts panel animations
 --------------------------------------------------------------------------- */
@@ -322,6 +371,36 @@
   transform-box: fill-box;
   transform-origin: center;
   animation: chart-marker-pulse 1.4s ease-in-out infinite;
+}
+
+/* animated draw-in for the active Big-O curve (pathLength=1 -> dashoffset 0) */
+@keyframes curve-draw-in {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.curve-draw {
+  stroke-dasharray: 1;
+  animation: curve-draw-in 0.9s ease-out;
+}
+
+/* query-plan funnel bars smoothly morph their width between steps */
+.funnel-bar {
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* JOIN row-flow connector: rows streaming between the joined tables */
+@keyframes join-flow-dash-move {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+.join-flow-dash {
+  stroke-dasharray: 5 4;
+  animation: join-flow-dash-move 0.85s linear infinite;
 }
 
 /* emerald selection color to match the app accent */

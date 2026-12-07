@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useReducedMotion } from "framer-motion";
 import { Minus, Plus, Scan } from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
 import { NodeBadge, VisualState } from "@/lib/visual-state";
@@ -177,6 +178,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [panning, setPanning] = useState(false);
+  const reducedMotion = useReducedMotion();
   const zoomRef = useRef(1);
   const panStart = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
 
@@ -363,38 +365,54 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           const { d, lp } = edgeGeometry(edge, from, to);
           const isActive =
             (activeNodeId != null && (edge.from === activeNodeId || edge.to === activeNodeId)) ?? false;
+          const isLast = visual?.lastEdgeId === edge.id;
           const isTrail =
             !isActive && visual?.traversedEdges.has(edge.id) === true &&
             (edge.kind === "main" || edge.kind === "false");
           const stroke =
-            edge.kind === "loop"
-              ? "#f59e0b"
-              : edge.kind === "break"
-                ? "#fb7185"
-                : isActive
-                  ? "#059669"
-                  : isTrail
-                    ? "#34d399"
-                    : "#a8a29e";
+            isLast
+              ? edge.kind === "loop"
+                ? "#d97706"
+                : edge.kind === "break"
+                  ? "#e11d48"
+                  : "#047857"
+              : edge.kind === "loop"
+                ? "#f59e0b"
+                : edge.kind === "break"
+                  ? "#fb7185"
+                  : isActive
+                    ? "#059669"
+                    : isTrail
+                      ? "#34d399"
+                      : "#a8a29e";
           const marker =
             edge.kind === "loop"
               ? "url(#arrow-loop)"
               : edge.kind === "break"
                 ? "url(#arrow-break)"
-                : isActive || isTrail
+                : isActive || isTrail || isLast
                   ? "url(#arrow-active)"
                   : "url(#arrow)";
           const dash = edge.kind === "loop" || edge.kind === "break" ? "6 4" : undefined;
           return (
             <g key={edge.id}>
               <path
+                id={`fc-edge-${edge.id}`}
                 d={d}
                 fill="none"
                 stroke={stroke}
-                strokeWidth={isActive ? 2.4 : isTrail ? 2 : 1.6}
+                strokeWidth={isLast ? 2.8 : isActive ? 2.4 : isTrail ? 2 : 1.6}
                 markerEnd={marker}
                 strokeDasharray={isActive && !dash ? "8 6" : dash}
-                className={isActive ? "fc-edge-flow" : undefined}
+                className={`${isActive ? "fc-edge-flow" : ""} ${
+                  isLast
+                    ? edge.kind === "loop"
+                      ? "fc-edge-last-loop"
+                      : edge.kind === "break"
+                        ? "fc-edge-last-break"
+                        : "fc-edge-last"
+                    : ""
+                }`}
               />
               {edge.label && lp && (
                 <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} className={edge.label === "true" ? "fill-emerald-600" : "fill-rose-500"}>
@@ -404,6 +422,27 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
             </g>
           );
         })}
+
+        {/* traveling execution pulse: dots glide along the edge just taken */}
+        {(() => {
+          if (reducedMotion) return null;
+          const lastId = visual?.lastEdgeId;
+          if (!lastId || !flow.edges.some((e) => e.id === lastId)) return null;
+          return (
+            <g aria-hidden className="pointer-events-none">
+              <circle r={4.5} fill="#059669" stroke="#ffffff" strokeWidth={1.2}>
+                <animateMotion dur="0.85s" repeatCount="indefinite">
+                  <mpath href={`#fc-edge-${lastId}`} />
+                </animateMotion>
+              </circle>
+              <circle r={2.5} fill="#34d399" opacity={0.75}>
+                <animateMotion dur="0.85s" begin="-0.42s" repeatCount="indefinite">
+                  <mpath href={`#fc-edge-${lastId}`} />
+                </animateMotion>
+              </circle>
+            </g>
+          );
+        })()}
 
         {/* nodes */}
         {[...flow.nodes.values()].map((node) => {

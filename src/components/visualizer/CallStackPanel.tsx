@@ -1,5 +1,7 @@
 "use client";
 
+import { useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { StackFrame } from "@/lib/interpreter";
 import { Layers } from "lucide-react";
 
@@ -8,6 +10,7 @@ interface Props {
 }
 
 export function CallStackPanel({ frames }: Props) {
+  const reducedMotion = useReducedMotion();
   const list = frames ?? [];
 
   if (list.length === 0) {
@@ -24,35 +27,56 @@ export function CallStackPanel({ frames }: Props) {
     );
   }
 
+  const frameMotion = reducedMotion
+    ? {}
+    : {
+        layout: true as const,
+        initial: { opacity: 0, y: -18, scale: 0.94 },
+        animate: { opacity: 1, y: 0, scale: 1 },
+        exit: { opacity: 0, x: 24, scale: 0.9 },
+        transition: { type: "spring" as const, stiffness: 420, damping: 30 },
+      };
+
   return (
     <div className="max-h-[300px] min-h-[200px] w-full space-y-2 overflow-y-auto rounded-lg border border-zinc-200 p-3 xl:max-h-none xl:h-full fc-scroll">
       <div className="flex flex-col-reverse gap-2">
-        {list.map((f, i) => (
-          <div
-            key={`${f.fn}-${i}`}
-            className={`rounded-lg border px-3 py-2 ${
-              i === list.length - 1
-                ? "border-emerald-300 bg-emerald-50 shadow-sm"
-                : "border-zinc-200 bg-zinc-50"
-            }`}
-            style={{ marginLeft: `${i * 10}px` }}
-            aria-label={`Stack frame ${i + 1}: ${f.fn}(${f.args})`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <code className="truncate font-mono text-sm font-semibold text-zinc-700">
-                {f.fn}({f.args})
-              </code>
-              {i === list.length - 1 && (
-                <span className="shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white">
-                  running
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
-              frame {i + 1}
-            </p>
-          </div>
-        ))}
+        {/* index keys work here because the call stack only ever grows/shrinks
+            at its top: a push adds the next index (entrance animates), a pop
+            removes the top index (exit animates) and lower frames keep theirs */}
+        <AnimatePresence initial={false}>
+          {list.map((f, i) => (
+            <motion.div
+              key={`${i}-${f.fn}-${f.args}`}
+              className={`rounded-lg border px-3 py-2 ${
+                i === list.length - 1
+                  ? "border-emerald-300 bg-emerald-50 shadow-sm"
+                  : "border-zinc-200 bg-zinc-50"
+              }`}
+              style={{ marginLeft: `${i * 10}px`, originX: 0.5, originY: 1 }}
+              aria-label={`Stack frame ${i + 1}: ${f.fn}(${f.args})`}
+              {...frameMotion}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <code className="truncate font-mono text-sm font-semibold text-zinc-700">
+                  {f.fn}({f.args})
+                </code>
+                {i === list.length - 1 && (
+                  <motion.span
+                    className="shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white"
+                    animate={reducedMotion ? {} : { scale: [1, 1.15, 1] }}
+                    transition={{ duration: 0.5, times: [0, 0.4, 1] }}
+                    aria-hidden
+                  >
+                    running
+                  </motion.span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
+                frame {i + 1}
+              </p>
+            </motion.div>
+          ))}
+        </AnimatePresence>
         {/* global scope is always the bottom of the stack */}
         <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2">
           <code className="font-mono text-sm font-medium text-zinc-500">global scope</code>

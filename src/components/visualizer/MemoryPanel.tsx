@@ -1,5 +1,7 @@
 "use client";
 
+import { useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { VarSnapshot } from "@/lib/interpreter";
 import { Box } from "lucide-react";
 
@@ -73,7 +75,26 @@ function itemsOf(v: VarSnapshot | undefined, view: MemView): string[] | null {
 }
 
 export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
+  const reducedMotion = useReducedMotion();
   const memoryVars = vars.filter((v) => memoryView(v) !== null);
+
+  // entrance animation for memory cells: staggered flip-in; disabled for reduced motion
+  const cellMotion = (index: number, changed: boolean) =>
+    reducedMotion
+      ? {}
+      : {
+          initial: { opacity: 0, scale: 0.55, y: 8 } as const,
+          animate: {
+            opacity: 1,
+            scale: changed ? [1, 1.14, 1] : 1,
+            y: 0,
+            transition: {
+              delay: Math.min(index * 0.035, 0.6),
+              duration: changed ? 0.55 : 0.3,
+              times: changed ? [0, 0.35, 1] : undefined,
+            },
+          },
+        };
 
   if (memoryVars.length === 0) {
     return (
@@ -115,7 +136,7 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
                   const idxChanged =
                     isChanged && prevItems !== null && prevItems[i] !== item;
                   return (
-                    <div
+                    <motion.div
                       key={i}
                       className={`flex min-w-[42px] flex-col items-center rounded-md border transition-colors ${
                         idxChanged
@@ -124,12 +145,13 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
                             ? "border-zinc-300 bg-white"
                             : "border-zinc-200 bg-white"
                       }`}
+                      {...cellMotion(i, idxChanged)}
                     >
                       <span className="w-full rounded-t-md bg-zinc-100 text-center font-mono text-[9px] leading-4 text-zinc-500">
                         {i}
                       </span>
                       <span className="px-2 py-1 font-mono text-xs text-zinc-700">{item}</span>
-                    </div>
+                    </motion.div>
                   );
                 })}
                 {view.items.length > 40 && (
@@ -144,13 +166,14 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
                   const idxChanged =
                     isChanged && prevItems !== null && prevItems[i] !== ch;
                   return (
-                    <div
+                    <motion.div
                       key={i}
                       className={`flex flex-col items-center rounded-md border transition-colors ${
                         idxChanged
                           ? "border-amber-500 bg-amber-100"
                           : "border-zinc-200 bg-white"
                       }`}
+                      {...cellMotion(i, idxChanged)}
                     >
                       <span className="w-full rounded-t-md bg-zinc-100 text-center font-mono text-[9px] leading-4 text-zinc-500">
                         {i}
@@ -158,7 +181,7 @@ export function MemoryPanel({ vars, changedNames, prevVars }: Props) {
                       <span className="min-w-[20px] px-1 py-0.5 text-center font-mono text-xs text-zinc-700">
                         {ch === " " ? "␣" : ch}
                       </span>
-                    </div>
+                    </motion.div>
                   );
                 })}
               </div>

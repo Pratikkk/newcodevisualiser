@@ -2027,6 +2027,13 @@ export default function Home() {
                     code={vizCode}
                     language={language}
                     report={complexity}
+                    runProgress={
+                      steps.length > 1
+                        ? (Math.min(stepIdx, steps.length - 1) + 1) / steps.length
+                        : null
+                    }
+                    executedSteps={Math.min(stepIdx, steps.length - 1) + 1}
+                    totalSteps={steps.length}
                   />
                 </TabsContent>
 

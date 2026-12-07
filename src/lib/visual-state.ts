@@ -22,6 +22,8 @@ export interface VisualState {
   badges: Map<string, NodeBadge[]>;
   /** edge ids that the execution has traversed up to the current step */
   traversedEdges: Set<string>;
+  /** id of the edge taken by the most recent transition (traveling-pulse target) */
+  lastEdgeId: string | null;
 }
 
 const MAX_BADGE_CHARS = 18;
@@ -51,7 +53,7 @@ export function computeVisualState(
   const badges = new Map<string, NodeBadge[]>();
   const traversedEdges = new Set<string>();
 
-  if (steps.length === 0) return { badges, traversedEdges };
+  if (steps.length === 0) return { badges, traversedEdges, lastEdgeId: null };
 
   const end = Math.min(stepIdx, steps.length - 1);
 
@@ -118,6 +120,7 @@ export function computeVisualState(
   }
 
   // ---- pass 2: traversed edges (consecutive node transitions) --------------
+  let lastEdgeId: string | null = null;
   if (flow) {
     const byPair = new Map<string, string[]>();
     for (const e of flow.edges) {
@@ -130,11 +133,13 @@ export function computeVisualState(
     for (let i = 1; i <= end; i++) {
       const cur = mapEnd(steps[i].nodeId, flow);
       if (cur !== prev) {
-        for (const eid of byPair.get(`${prev}->${cur}`) ?? []) traversedEdges.add(eid);
+        const eids = byPair.get(`${prev}->${cur}`) ?? [];
+        for (const eid of eids) traversedEdges.add(eid);
+        if (eids.length > 0) lastEdgeId = eids[0];
       }
       prev = cur;
     }
   }
 
-  return { badges, traversedEdges };
+  return { badges, traversedEdges, lastEdgeId };
 }
