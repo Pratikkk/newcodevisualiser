@@ -24,6 +24,10 @@ import {
   Info,
   Search,
   ClipboardCopy,
+  History,
+  Hourglass,
+  CheckCircle2,
+  Undo2,
 } from "lucide-react";
 
 const KIND_META: Record<
@@ -66,6 +70,24 @@ const KIND_META: Record<
     chipActive: "border-rose-500 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300",
     chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
   },
+  begin: {
+    label: "BEGIN",
+    dot: "bg-teal-500",
+    chipActive: "border-teal-400 bg-teal-50 text-teal-800 dark:border-teal-800/70 dark:bg-teal-950/40 dark:text-teal-300",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+  },
+  commit: {
+    label: "COMMIT",
+    dot: "bg-emerald-600",
+    chipActive: "border-emerald-500 bg-emerald-100 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+  },
+  rollback: {
+    label: "ROLLBACK",
+    dot: "bg-rose-600",
+    chipActive: "border-rose-500 bg-rose-100 text-rose-900 dark:border-rose-700 dark:bg-rose-900/50 dark:text-rose-200",
+    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+  },
 };
 
 const PIPELINE_CHIP: Record<string, string> = {
@@ -96,6 +118,140 @@ function cellClass(v: string | number | null): string {
   if (v === null) return "text-zinc-400 dark:text-zinc-500 italic";
   if (typeof v === "number") return "text-zinc-800 dark:text-zinc-200";
   return "text-zinc-600 dark:text-zinc-300";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Undo timeline: shows which statements a transaction committed vs undone     */
+/* -------------------------------------------------------------------------- */
+
+type TxnState = "none" | "open" | "committed" | "reverted";
+
+const TXN_SEG_CLASS: Record<TxnState, string> = {
+  none: "bg-zinc-200 dark:bg-zinc-700",
+  open: "bg-amber-400 dark:bg-amber-500",
+  committed: "bg-emerald-500",
+  reverted: "bg-rose-500/60",
+};
+
+const TXN_STATE_NAME: Record<TxnState, string> = {
+  none: "outside transaction",
+  open: "staged (uncommitted)",
+  committed: "committed",
+  reverted: "undone by rollback",
+};
+
+const TXN_ICON: Record<"begin" | "commit" | "rollback", typeof Hourglass> = {
+  begin: Hourglass,
+  commit: CheckCircle2,
+  rollback: Undo2,
+};
+
+const TXN_ICON_CLASS: Record<"begin" | "commit" | "rollback", string> = {
+  begin: "text-teal-600 dark:text-teal-400",
+  commit: "text-emerald-600 dark:text-emerald-400",
+  rollback: "text-rose-600 dark:text-rose-400",
+};
+
+/** Classify every step: outside a transaction, staged, committed or reverted. */
+function txnStatePerStep(steps: SqlStep[]): TxnState[] {
+  const out: TxnState[] = steps.map(() => "none");
+  const open: number[] = [];
+  for (let i = 0; i < steps.length; i++) {
+    const action = steps[i].txn?.action;
+    if (action === "begin") {
+      open.length = 0;
+      open.push(i);
+      continue;
+    }
+    if (open.length > 0) {
+      out[i] = "open";
+      open.push(i);
+    }
+    if (action === "commit") {
+      for (const j of open) out[j] = "committed";
+      open.length = 0;
+      out[i] = "committed";
+    } else if (action === "rollback") {
+      for (const j of open) out[j] = "reverted";
+      open.length = 0;
+      out[i] = "reverted";
+    }
+  }
+  return out;
+}
+
+function TransactionTimeline({
+  states,
+  run,
+  idx,
+  onJump,
+}: {
+  states: TxnState[];
+  run: SqlRunResult;
+  idx: number;
+  onJump: (i: number) => void;
+}) {
+  return (
+    <div
+      className="rounded-lg border border-zinc-200 bg-gradient-to-r from-zinc-50 to-white px-2.5 py-2 dark:border-zinc-800 dark:from-zinc-900/60 dark:to-zinc-900"
+      role="group"
+      aria-label="Undo timeline — which statements the transaction committed or rolled back"
+    >
+      <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+          <History className="h-3 w-3" aria-hidden /> undo timeline
+        </span>
+        <span className="flex items-center gap-1 text-[10px] text-zinc-500 dark:text-zinc-400">
+          <span className="h-2 w-2 rounded-sm bg-amber-400 dark:bg-amber-500" aria-hidden /> staged
+        </span>
+        <span className="flex items-center gap-1 text-[10px] text-zinc-500 dark:text-zinc-400">
+          <span className="h-2 w-2 rounded-sm bg-emerald-500" aria-hidden /> committed
+        </span>
+        <span className="flex items-center gap-1 text-[10px] text-zinc-500 dark:text-zinc-400">
+          <span className="h-2 w-2 rounded-sm bg-rose-500/60" aria-hidden /> undone
+        </span>
+      </div>
+      {/* one segment per statement, colored by its transaction fate */}
+      <div className="flex gap-0.5">
+        {run.steps.map((s, i) => {
+          const state = states[i];
+          const isTxn = s.txn?.action;
+          return (
+            <button
+              key={i}
+              onClick={() => onJump(i)}
+              className={`h-2.5 min-w-[6px] flex-1 rounded-sm transition-opacity hover:opacity-70 ${TXN_SEG_CLASS[state]} ${
+                i === idx ? "ring-2 ring-zinc-500 ring-offset-1 ring-offset-white dark:ring-zinc-300 dark:ring-offset-zinc-900" : ""
+              }`}
+              title={`Step ${i + 1} — ${TXN_STATE_NAME[state]}${isTxn ? ` (${isTxn})` : ""}`}
+              aria-label={`Jump to step ${i + 1}, ${TXN_STATE_NAME[state]}${isTxn ? `, ${isTxn}` : ""}`}
+              aria-current={i === idx}
+            />
+          );
+        })}
+      </div>
+      {/* control markers under their segment — icon only, name in tooltip */}
+      <div className="mt-1 flex gap-0.5">
+        {run.steps.map((s, i) => (
+          <div key={i} className="flex min-w-[6px] flex-1 justify-center">
+            {s.txn ? (() => {
+              const Icon = TXN_ICON[s.txn!.action];
+              const name = s.txn!.action.toUpperCase();
+              return (
+                <span
+                  className={`${TXN_ICON_CLASS[s.txn!.action]}`}
+                  title={`${name}${s.txn!.staged > 0 ? ` — ${s.txn!.staged} statement${s.txn!.staged === 1 ? "" : "s"}` : ""}`}
+                  aria-label={name}
+                >
+                  <Icon className="h-3 w-3" aria-hidden />
+                </span>
+              );
+            })() : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -686,6 +842,17 @@ export function SqlTablesView({
   const prev = idx > 0 ? run.steps[idx - 1] : null;
   const chipRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [planMode, setPlanMode] = useState<"chips" | "funnel">("chips");
+  const txnStates = txnStatePerStep(run.steps);
+  // per-statement badge: what happened to this statement inside its transaction
+  const txnBadge =
+    !step.txn && txnStates[idx] !== "none"
+      ?
+        txnStates[idx] === "open"
+          ? { label: "staged — not committed", cls: "bg-amber-200/70 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300" }
+          : txnStates[idx] === "committed"
+            ? { label: "committed", cls: "bg-emerald-200/70 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-300" }
+            : { label: "undone by rollback", cls: "bg-rose-200/70 text-rose-800 dark:bg-rose-900/60 dark:text-rose-300" }
+      : null;
 
   // keep the active statement chip visible in the strip
   useEffect(() => {
@@ -749,6 +916,11 @@ export function SqlTablesView({
         })}
       </div>
 
+      {/* undo timeline: only shown when the script uses transactions */}
+      {run.steps.some((s) => s.txn) && (
+        <TransactionTimeline states={txnStates} run={run} idx={idx} onJump={onJump} />
+      )}
+
       {/* current statement + affected rows */}
       <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900 dark:bg-emerald-950/40">
         <div className="flex items-center gap-2">
@@ -760,6 +932,15 @@ export function SqlTablesView({
           <code className="block min-w-0 flex-1 truncate font-mono text-xs font-medium text-zinc-800 dark:text-zinc-200" title={step.sql}>
             {step.sql}
           </code>
+          {txnBadge && (
+            <span
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${txnBadge.cls}`}
+              title="What happened to this statement inside its transaction (see the undo timeline)"
+            >
+              <Hourglass className="h-3 w-3" aria-hidden />
+              {txnBadge.label}
+            </span>
+          )}
           {typeof step.affected === "number" && (
             <span className="shrink-0 rounded-full bg-emerald-200/70 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
               {step.affected} row{step.affected === 1 ? "" : "s"}

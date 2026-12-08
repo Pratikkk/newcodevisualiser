@@ -77,7 +77,23 @@ export interface SqlChange {
   removed?: number[];
 }
 
-export type SqlKind = "create" | "insert" | "select" | "update" | "delete" | "drop";
+export type SqlKind =
+  | "create"
+  | "insert"
+  | "select"
+  | "update"
+  | "delete"
+  | "drop"
+  | "begin"
+  | "commit"
+  | "rollback";
+
+/** Transaction bookkeeping carried on BEGIN / COMMIT / ROLLBACK steps. */
+export interface SqlTxnInfo {
+  action: "begin" | "commit" | "rollback";
+  /** number of statements between BEGIN and COMMIT/ROLLBACK */
+  staged: number;
+}
 
 /** Row-matching breakdown for a SELECT that used a JOIN. */
 export interface SqlJoinInfo {
@@ -120,6 +136,8 @@ export interface SqlStep {
   /** full database snapshot AFTER this statement */
   db: SqlTable[];
   change?: SqlChange;
+  /** present on BEGIN / COMMIT / ROLLBACK statements */
+  txn?: SqlTxnInfo;
   error?: string;
 }
 
@@ -144,6 +162,7 @@ interface Tok {
 }
 
 const KEYWORDS = new Set([
+  "BEGIN", "COMMIT", "ROLLBACK", "TRANSACTION", "WORK",
   "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "CREATE", "TABLE", "UPDATE",
   "SET", "DELETE", "DROP", "AND", "OR", "NOT", "NULL", "IS", "IN", "LIKE", "ORDER",
   "BY", "ASC", "DESC", "LIMIT", "PRIMARY", "KEY", "IF", "EXISTS", "INT", "TEXT",
@@ -1509,7 +1528,11 @@ function parseDelete(p: Parser, db: SqlTable[], line: number, text: string): Sql
 }
 
 function parseDrop(p: Parser, db: SqlTable[], line: number, text: string): SqlStep {
-  const ifExists = p.isKw("IF") && (() => (p.next(), p.expectKw("EXISTS"), true))();
+  // accept both "DROP TABLE IF EXISTS t" and "DROP IF EXISTS TABLE t"
+  let ifExists = false;
+  if (p.isKw("IF") && (() => (p.next(), p.expectKw("EXISTS"), true))()) ifExists = true;
+  if (p.isKw("TABLE")) p.next();
+  if (!ifExists && p.isKw("IF") && (() => (p.next(), p.expectKw("EXISTS"), true))()) ifExists = true;
   const name = p.expectIdent();
   p.expectEnd();
   const idx = db.findIndex((t) => t.name.toLowerCase() === name.toLowerCase());
@@ -1571,12 +1594,88 @@ function execStatement(text: string, line: number, db: SqlTable[]): SqlStep {
   }
 }
 
+/** Uppercase first keyword of an already comment-stripped statement. */
+function firstKeyword(text: string): string | null {
+  try {
+    const f = tokenize(text)[0];
+    return f && f.t === "word" ? f.v.toUpperCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Names of tables that differ between two database states. */
+function changedTableNames(before: SqlTable[], after: SqlTable[]): string[] {
+  const key = (t: SqlTable) => `${t.name}::${t.columns.join(",")}::${t.rows.map((r) => r.join(",")).join(";")}`;
+  const b = new Map(before.map((t) => [t.name.toLowerCase(), key(t)]));
+  const a = new Map(after.map((t) => [t.name.toLowerCase(), key(t)]));
+  const names: string[] = [];
+  for (const t of before) if (a.get(t.name.toLowerCase()) !== key(t)) names.push(t.name);
+  for (const t of after) if (!b.has(t.name.toLowerCase())) names.push(t.name);
+  return names;
+}
+
 export function runSqlScript(src: string): SqlRunResult {
   const stmts = splitStatements(src);
-  const db: SqlTable[] = [];
+  let db: SqlTable[] = [];
   const steps: SqlStep[] = [];
+  let txnSave: SqlTable[] | null = null;
+  let txnStartStep = 0;
   for (const st of stmts) {
     try {
+      const kw = firstKeyword(st.text);
+      if (kw === "BEGIN" || kw === "COMMIT" || kw === "ROLLBACK") {
+        // tolerate the optional "TRANSACTION" / "WORK" trailer
+        const rest = tokenize(st.text).slice(1).filter((t) => t.t === "word");
+        const validTrailers = new Set(["TRANSACTION", "WORK", "TRAN"]);
+        if (rest.some((t) => !validTrailers.has(t.v.toUpperCase()))) {
+          throw new SqlError(`Unexpected token after ${kw} — use ${kw} [TRANSACTION]`);
+        }
+        if (kw === "BEGIN") {
+          if (txnSave) throw new SqlError("Transaction already in progress — COMMIT or ROLLBACK before starting another");
+          txnSave = snapshot(db);
+          txnStartStep = steps.length + 1;
+          steps.push({
+            line: st.line,
+            sql: st.text,
+            kind: "begin",
+            desc: "Transaction started — every change from here on is staged and can be undone",
+            txn: { action: "begin", staged: 0 },
+            db: snapshot(db),
+          });
+          continue;
+        }
+        if (kw === "COMMIT") {
+          if (!txnSave) throw new SqlError("No transaction to COMMIT — run BEGIN first");
+          const staged = steps.length - txnStartStep;
+          steps.push({
+            line: st.line,
+            sql: st.text,
+            kind: "commit",
+            desc: `Transaction committed — ${staged} statement${staged === 1 ? "" : "s"} are now permanent`,
+            txn: { action: "commit", staged },
+            db: snapshot(db),
+          });
+          txnSave = null;
+          continue;
+        }
+        // ROLLBACK
+        if (!txnSave) throw new SqlError("No transaction to ROLLBACK — run BEGIN first");
+        const staged = steps.length - txnStartStep;
+        const changed = changedTableNames(db, txnSave);
+        db = snapshot(txnSave);
+        txnSave = null;
+        steps.push({
+          line: st.line,
+          sql: st.text,
+          kind: "rollback",
+          desc: `Transaction rolled back — ${staged} statement${staged === 1 ? "" : "s"} undone, ${changed.length ? `table${changed.length === 1 ? "" : "s"} ${changed.join(", ")} restored` : "database restored"}`,
+          txn: { action: "rollback", staged },
+          db: snapshot(db),
+          change: changed.length ? { table: changed[0] } : undefined,
+        });
+        continue;
+      }
       steps.push(execStatement(st.text, st.line, db));
     } catch (e) {
       const message = e instanceof SqlError ? e.message : `Could not run the statement: ${String(e)}`;
@@ -1606,6 +1705,9 @@ function stepOutputText(s: SqlStep): string | undefined {
   }
   if (s.kind === "create") return `table ${s.target} created`;
   if (s.kind === "drop") return `table ${s.target} dropped`;
+  if (s.kind === "begin") return "transaction started — changes are staged";
+  if (s.kind === "commit") return "transaction committed";
+  if (s.kind === "rollback") return "transaction rolled back — database restored";
   if (s.affected !== undefined) return `${s.affected} row${s.affected === 1 ? "" : "s"} affected`;
   return undefined;
 }

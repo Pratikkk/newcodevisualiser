@@ -1,0 +1,879 @@
+     1→"use client";
+     2→
+     3→import { useEffect, useRef, useState } from "react";
+     4→import { motion } from "framer-motion";
+     5→import { SqlPipelineStage, SqlRunResult, SqlStep, SqlTable } from "@/lib/sql-engine";
+     6→import { copyText, toCsv } from "@/lib/csv";
+     7→import { useToast } from "@/hooks/use-toast";
+     8→import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+     9→import {
+    10→  Database,
+    11→  Table2,
+    12→  Trash2,
+    13→  PlusCircle,
+    14→  Sparkle,
+    15→  ChevronRight,
+    16→  ListOrdered,
+    17→  Pencil,
+    18→  CircleMinus,
+    19→  CirclePlus,
+    20→  Filter,
+    21→  KeyRound,
+    22→  ArrowRight,
+    23→  GitMerge,
+    24→  Info,
+    25→  Search,
+    26→  ClipboardCopy,
+    27→} from "lucide-react";
+    28→
+    29→const KIND_META: Record<
+    30→  string,
+    31→  { label: string; dot: string; chipActive: string; chipIdle: string }
+    32→> = {
+    33→  create: {
+    34→    label: "CREATE",
+    35→    dot: "bg-violet-500",
+    36→    chipActive: "border-violet-400 bg-violet-50 text-violet-800 dark:border-violet-800/70 dark:bg-violet-950/40 dark:text-violet-300",
+    37→    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+    38→  },
+    39→  insert: {
+    40→    label: "INSERT",
+    41→    dot: "bg-emerald-500",
+    42→    chipActive: "border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300",
+    43→    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+    44→  },
+    45→  select: {
+    46→    label: "SELECT",
+    47→    dot: "bg-zinc-500",
+    48→    chipActive: "border-zinc-400 bg-zinc-100 text-zinc-800 dark:text-zinc-200 dark:border-zinc-600 dark:bg-zinc-800",
+    49→    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+    50→  },
+    51→  update: {
+    52→    label: "UPDATE",
+    53→    dot: "bg-amber-500",
+    54→    chipActive: "border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300",
+    55→    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+    56→  },
+    57→  delete: {
+    58→    label: "DELETE",
+    59→    dot: "bg-rose-500",
+    60→    chipActive: "border-rose-400 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300",
+    61→    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+    62→  },
+    63→  drop: {
+    64→    label: "DROP",
+    65→    dot: "bg-rose-700",
+    66→    chipActive: "border-rose-500 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300",
+    67→    chipIdle: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
+    68→  },
+    69→};
+    70→
+    71→const PIPELINE_CHIP: Record<string, string> = {
+    72→  FROM: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+    73→  SCAN: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+    74→  INSERT: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+    75→  JOIN: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+    76→  WHERE: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+    77→  SET: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+    78→  GROUP: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300",
+    79→  AGGREGATE: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300",
+    80→  HAVING: "border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-800 dark:bg-orange-950/40 dark:text-orange-300",
+    81→  DISTINCT: "border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-300",
+    82→  "ORDER BY": "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300",
+    83→  LIMIT: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300",
+    84→  DELETE: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300",
+    85→  DROP: "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300",
+    86→  SELECT: "border-zinc-400 bg-zinc-100 text-zinc-800 dark:text-zinc-200 dark:border-zinc-600 dark:bg-zinc-800",
+    87→  CREATE: "border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-300",
+    88→};
+    89→
+    90→function fmtCell(v: string | number | null): string {
+    91→  if (v === null) return "NULL";
+    92→  return String(v);
+    93→}
+    94→
+    95→function cellClass(v: string | number | null): string {
+    96→  if (v === null) return "text-zinc-400 dark:text-zinc-500 italic";
+    97→  if (typeof v === "number") return "text-zinc-800 dark:text-zinc-200";
+    98→  return "text-zinc-600 dark:text-zinc-300";
+    99→}
+   100→
+   101→/* -------------------------------------------------------------------------- */
+   102→/* Query pipeline: clause-by-clause flow of rows (FROM -> WHERE -> ...)        */
+   103→/* -------------------------------------------------------------------------- */
+   104→
+   105→function PipelineStrip({ stages }: { stages: SqlPipelineStage[] }) {
+   106→  return (
+   107→    <div
+   108→      className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-r from-zinc-50 to-white dark:from-zinc-900/60 dark:to-zinc-900 px-2.5 py-2"
+   109→      role="group"
+   110→      aria-label="How rows flowed through each clause of the statement"
+   111→    >
+   112→      <span className="mr-1 hidden shrink-0 items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500 sm:flex">
+   113→        <ListOrdered className="h-3 w-3" aria-hidden /> query plan
+   114→      </span>
+   115→      {stages.map((st, i) => (
+   116→        <div key={i} className="flex items-center gap-1">
+   117→          {i > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300 dark:text-zinc-600" aria-hidden />}
+   118→          <div
+   119→            className={`sql-stage-in rounded-lg border px-2 py-1 text-[11px] leading-tight ${
+   120→              PIPELINE_CHIP[st.clause] ?? "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
+   121→            }`}
+   122→            title={`${st.clause} — rows in: ${st.rowsIn}, rows out: ${st.rowsOut}`}
+   123→          >
+   124→            <div className="flex items-baseline gap-1.5">
+   125→              <span className="font-mono font-bold">{st.clause}</span>
+   126→              <span className="max-w-40 truncate font-mono text-[10px] opacity-75" title={st.detail}>
+   127→                {st.detail}
+   128→              </span>
+   129→            </div>
+   130→            <div className="mt-0.5 font-mono text-[10px] font-semibold opacity-90">
+   131→              {st.rowsIn === st.rowsOut
+   132→                ? `${st.rowsOut} row${st.rowsOut === 1 ? "" : "s"}`
+   133→                : `${st.rowsIn} → ${st.rowsOut} row${st.rowsOut === 1 ? "" : "s"}`}
+   134→            </div>
+   135→          </div>
+   136→        </div>
+   137→      ))}
+   138→    </div>
+   139→  );
+   140→}
+   141→
+   142→/* -------------------------------------------------------------------------- */
+   143→/* Query plan funnel: bar widths proportional to rows at each stage           */
+   144→/* -------------------------------------------------------------------------- */
+   145→
+   146→function QueryFunnel({ stages }: { stages: SqlPipelineStage[] }) {
+   147→  const maxRows = Math.max(1, ...stages.flatMap((s) => [s.rowsIn, s.rowsOut]));
+   148→  return (
+   149→    <div
+   150→      className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-3"
+   151→      role="group"
+   152→      aria-label="Query plan funnel — bar widths show how many rows each stage handled"
+   153→    >
+   154→      <div className="mb-2 flex items-center gap-1.5">
+   155→        <Filter className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" aria-hidden />
+   156→        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+   157→          query plan funnel
+   158→        </span>
+   159→        <span className="ml-auto hidden text-[10px] text-zinc-400 dark:text-zinc-500 sm:inline">
+   160→          green bar = rows out · grey bar = rows in
+   161→        </span>
+   162→      </div>
+   163→      <div className="flex flex-col gap-2">
+   164→        {stages.map((st, i) => {
+   165→          const inPct = (st.rowsIn / maxRows) * 100;
+   166→          const outPct = (st.rowsOut / maxRows) * 100;
+   167→          const dropped = st.rowsIn - st.rowsOut;
+   168→          const selectivity = st.rowsIn > 0 ? Math.round((st.rowsOut / st.rowsIn) * 100) : 100;
+   169→          return (
+   170→            <div key={i}>
+   171→              <div className="flex items-center gap-2">
+   172→                <span className="w-16 shrink-0 truncate font-mono text-[11px] font-bold text-zinc-600 dark:text-zinc-300" title={st.clause}>
+   173→                  {st.clause}
+   174→                </span>
+   175→                <div className="relative h-5 min-w-0 flex-1">
+   176→                  <div
+   177→                    className="funnel-bar sql-stage-in absolute inset-y-0 left-0 rounded bg-zinc-200/70 dark:bg-zinc-700/70"
+   178→                    style={{ width: `${Math.max(inPct, 2)}%` }}
+   179→                    aria-hidden
+   180→                  />
+   181→                  <div
+   182→                    className="funnel-bar sql-stage-in absolute inset-y-0 left-0 rounded bg-emerald-500/90"
+   183→                    style={{ width: `${Math.max(outPct, 2)}%` }}
+   184→                    title={`${st.clause} (${st.detail}): ${st.rowsIn} rows in, ${st.rowsOut} rows out`}
+   185→                  />
+   186→                </div>
+   187→                <span className="w-28 shrink-0 text-right font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+   188→                  {st.rowsIn} → {st.rowsOut}
+   189→                  {dropped > 0 && <span className="ml-1 text-rose-500">−{dropped}</span>}
+   190→                </span>
+   191→                <span
+   192→                  className="hidden w-10 shrink-0 text-right font-mono text-[10px] text-zinc-400 dark:text-zinc-500 sm:inline"
+   193→                  title="selectivity: rows out ÷ rows in"
+   194→                >
+   195→                  {selectivity}%
+   196→                </span>
+   197→              </div>
+   198→              <div className="truncate pl-[72px] pr-2 pt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500" title={st.detail}>
+   199→                {st.detail}
+   200→              </div>
+   201→            </div>
+   202→          );
+   203→        })}
+   204→      </div>
+   205→    </div>
+   206→  );
+   207→}
+   208→
+   209→/* -------------------------------------------------------------------------- */
+   210→/* Join flow: which left rows matched, which were dropped / NULL-padded       */
+   211→/* -------------------------------------------------------------------------- */
+   212→
+   213→const JOIN_MAX_PILLS = 8;
+   214→
+   215→function JoinPill({
+   216→  label,
+   217→  matches,
+   218→  variant,
+   219→  index,
+   220→}: {
+   221→  label: string;
+   222→  /** match count (undefined = plain right-table row) */
+   223→  matches?: number;
+   224→  variant: "matched" | "dropped" | "padded" | "plain";
+   225→  index: number;
+   226→}) {
+   227→  const cls = {
+   228→    matched: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
+   229→    dropped: "border-rose-300 bg-rose-50 text-rose-600 dark:text-rose-400 dark:border-rose-800 dark:bg-rose-950/40 line-through decoration-rose-300",
+   230→    padded: "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+   231→    plain: "border-zinc-200 dark:border-zinc-800 bg-white text-zinc-600 dark:text-zinc-300 dark:bg-zinc-800",
+   232→  }[variant];
+   233→  const aria =
+   234→    matches === undefined
+   235→      ? undefined
+   236→      : matches > 0
+   237→        ? `${matches} matching row${matches === 1 ? "" : "s"}`
+   238→        : variant === "padded"
+   239→          ? "no match — padded with NULLs (LEFT JOIN)"
+   240→          : "no match — dropped (INNER JOIN)";
+   241→  return (
+   242→    <motion.div
+   243→      initial={{ opacity: 0, x: -8 }}
+   244→      animate={{ opacity: 1, x: 0 }}
+   245→      transition={{ delay: Math.min(index * 0.04, 0.4), duration: 0.25 }}
+   246→      className={`flex items-center justify-between gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[10px] ${cls}`}
+   247→      aria-label={aria}
+   248→    >
+   249→      <span className="truncate">{label}</span>
+   250→      {matches !== undefined && matches > 0 && (
+   251→        <span className="shrink-0 rounded-full bg-emerald-200/80 px-1 font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300" aria-hidden>
+   252→          ×{matches}
+   253→        </span>
+   254→      )}
+   255→      {matches === 0 && variant === "padded" && (
+   256→        <span className="shrink-0 rounded-full bg-amber-200/80 px-1 font-bold text-amber-800 dark:bg-amber-900/60 dark:text-amber-300" aria-hidden>
+   257→          NULL
+   258→        </span>
+   259→      )}
+   260→      {matches === 0 && variant === "dropped" && (
+   261→        <span className="shrink-0 rounded-full bg-rose-200/80 px-1 font-bold text-rose-700 dark:bg-rose-900/60 dark:text-rose-300" aria-hidden>
+   262→          0
+   263→        </span>
+   264→      )}
+   265→    </motion.div>
+   266→  );
+   267→}
+   268→
+   269→function JoinFlow({ step }: { step: SqlStep }) {
+   270→  const join = step.join!;
+   271→  const isRight = join.type === "right";
+   272→  // a RIGHT JOIN keeps every right row — display it with the roles swapped so
+   273→  // the "kept" side is always on the left of the diagram
+   274→  const primaryName = isRight ? join.rightTable : join.leftTable;
+   275→  const primaryRows = isRight ? join.rightRows : join.leftRows;
+   276→  const primaryCounts = isRight ? (join.rightMatchCounts ?? []) : join.leftMatchCounts;
+   277→  // source table rows for the pill labels — taken from the step's db snapshot.
+   278→  // SELECT never mutates tables, so the snapshot rows line up with the join
+   279→  // match counts computed during the scan.
+   280→  const leftTableData = step.db.find((t) => t.name === join.leftTable);
+   281→  const rightTableData = step.db.find((t) => t.name === join.rightTable);
+   282→  const left = { rows: leftTableData?.rows ?? [] };
+   283→  const right = { rows: rightTableData?.rows ?? [] };
+   284→  const primarySrc = isRight ? right : left;
+   285→  const secondaryName = isRight ? join.leftTable : join.rightTable;
+   286→  const secondaryRows = isRight ? join.leftRows : join.rightRows;
+   287→  const secondarySrc = isRight ? left : right;
+   288→  const typeLabel = join.type === "left" ? "LEFT" : isRight ? "RIGHT" : "INNER";
+   289→  const shown = Math.min(primaryRows, JOIN_MAX_PILLS);
+   290→  const stat = (n: number, label: string, cls: string) => (
+   291→    <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${cls}`}>{n} {label}</span>
+   292→  );
+   293→  return (
+   294→    <div
+   295→      className="rounded-xl border border-violet-200 bg-violet-50/50 dark:border-violet-900 dark:bg-violet-950/40 px-3 py-3"
+   296→      role="group"
+   297→      aria-label="How rows matched during the JOIN"
+   298→    >
+   299→      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+   300→        <GitMerge className="h-3.5 w-3.5 text-violet-500" aria-hidden />
+   301→        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">join flow</span>
+   302→        {join.on && (
+   303→          <code className="max-w-72 truncate rounded bg-white dark:bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:text-zinc-300 ring-1 ring-zinc-200 dark:ring-zinc-800" title={join.on}>
+   304→            ON {join.on}
+   305→          </code>
+   306→        )}
+   307→        <span className="ml-auto flex flex-wrap items-center gap-1">
+   308→          <span
+   309→            className="rounded-full bg-violet-100 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300 soft-pulse"
+   310→            aria-hidden
+   311→          >
+   312→            {join.pairs} combined
+   313→          </span>
+   314→          {stat(join.matchedLeft, "matched", "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300")}
+   315→          {join.unmatchedLeft > 0 &&
+   316→            stat(
+   317→              join.unmatchedLeft,
+   318→              join.type === "inner" ? "dropped" : "null-padded",
+   319→              join.type === "inner" ? "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300" : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
+   320→            )}
+   321→        </span>
+   322→      </div>
+   323→      <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2 sm:gap-3">
+   324→        {/* primary (kept) table rows */}
+   325→        <div className="min-w-0">
+   326→          <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+   327→            {primaryName} <span className="font-normal text-zinc-400 dark:text-zinc-500">· {primaryRows} rows</span>
+   328→          </div>
+   329→          <div className="flex flex-col gap-1">
+   330→            {Array.from({ length: shown }, (_, i) => {
+   331→              const matches = primaryCounts[i] ?? 0;
+   332→              const label = primarySrc?.rows[i]?.[0] != null ? String(primarySrc.rows[i][0]) : `row ${i + 1}`;
+   333→              const variant =
+   334→                matches > 0 ? "matched" : join.type === "inner" ? "dropped" : "padded";
+   335→              return <JoinPill key={i} label={label} matches={matches} variant={variant} index={i} />;
+   336→            })}
+   337→            {primaryRows > JOIN_MAX_PILLS && (
+   338→              <div className="pl-1 text-[10px] text-zinc-400 dark:text-zinc-500">+{primaryRows - JOIN_MAX_PILLS} more rows</div>
+   339→            )}
+   340→          </div>
+   341→        </div>
+   342→        {/* animated row-flow connector: pulses showing rows streaming between tables */}
+   343→        <div className="flex flex-col items-center gap-1 pt-4">
+   344→          <ArrowRight className="h-4 w-4 text-violet-400" aria-hidden />
+   345→          <span className="hidden font-mono text-[9px] text-zinc-400 dark:text-zinc-500 sm:inline">
+   346→            {typeLabel}
+   347→          </span>
+   348→          <svg
+   349→            width="36"
+   350→            height="72"
+   351→            viewBox="0 0 36 72"
+   352→            className="hidden sm:block"
+   353→            aria-hidden
+   354→          >
+   355→            <defs>
+   356→              <marker id="join-flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+   357→                <path d="M 0 0 L 10 5 L 0 10 z" fill="#a78bfa" />
+   358→              </marker>
+   359→            </defs>
+   360→            {[16, 36, 56].map((y, i) => (
+   361→              <path
+   362→                key={y}
+   363→                d={`M 2 ${y} C 12 ${y}, 24 ${y}, 32 ${y}`}
+   364→                fill="none"
+   365→                stroke={i === 1 ? "#8b5cf6" : "#a78bfa"}
+   366→                strokeWidth={i === 1 ? 2 : 1.4}
+   367→                strokeLinecap="round"
+   368→                markerEnd="url(#join-flow-arrow)"
+   369→                className="join-flow-dash"
+   370→                opacity={i === 1 ? 0.9 : 0.5}
+   371→                style={{ animationDelay: `${i * 0.18}s` }}
+   372→              />
+   373→            ))}
+   374→          </svg>
+   375→        </div>
+   376→        {/* secondary table rows */}
+   377→        <div className="min-w-0">
+   378→          <div className="mb-1 truncate text-[10px] font-semibold text-zinc-500 dark:text-zinc-400">
+   379→            {secondaryName} <span className="font-normal text-zinc-400 dark:text-zinc-500">· {secondaryRows} rows</span>
+   380→          </div>
+   381→          <div className="flex flex-col gap-1">
+   382→            {Array.from({ length: Math.min(secondaryRows, JOIN_MAX_PILLS) }, (_, i) => (
+   383→              <JoinPill
+   384→                key={i}
+   385→                label={secondarySrc?.rows[i]?.[0] != null ? String(secondarySrc.rows[i][0]) : `row ${i + 1}`}
+   386→                variant="plain"
+   387→                index={i}
+   388→              />
+   389→            ))}
+   390→            {secondaryRows > JOIN_MAX_PILLS && (
+   391→              <div className="pl-1 text-[10px] text-zinc-400 dark:text-zinc-500">+{secondaryRows - JOIN_MAX_PILLS} more rows</div>
+   392→            )}
+   393→            {secondaryRows === 0 && <div className="pl-1 text-[10px] text-zinc-400 dark:text-zinc-500">empty table</div>}
+   394→          </div>
+   395→        </div>
+   396→      </div>
+   397→    </div>
+   398→  );
+   399→}
+   400→
+   401→/* -------------------------------------------------------------------------- */
+   402→/* Table card: live diff highlighting, diff badges, column types              */
+   403→/* -------------------------------------------------------------------------- */
+   404→
+   405→function DiffBadge({
+   406→  kind,
+   407→  count,
+   408→}: {
+   409→  kind: "add" | "upd" | "del";
+   410→  count: number;
+   411→}) {
+   412→  if (count <= 0) return null;
+   413→  const conf = {
+   414→    add: { cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300", icon: CirclePlus, sign: "+", title: "rows added" },
+   415→    upd: { cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300", icon: Pencil, sign: "~", title: "rows updated" },
+   416→    del: { cls: "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300", icon: CircleMinus, sign: "−", title: "rows deleted" },
+   417→  }[kind];
+   418→  const Icon = conf.icon;
+   419→  return (
+   420→    <span
+   421→      className={`flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold ${conf.cls}`}
+   422→      title={`${conf.sign}${count} ${conf.title}`}
+   423→      aria-label={`${conf.title}: ${count}`}
+   424→    >
+   425→      <Icon className="h-3 w-3" aria-hidden />
+   426→      {conf.sign}
+   427→      {count}
+   428→    </span>
+   429→  );
+   430→}
+   431→
+   432→function TableCard({
+   433→  table,
+   434→  prevTable,
+   435→  step,
+   436→}: {
+   437→  table: SqlTable;
+   438→  prevTable?: SqlTable;
+   439→  step: SqlStep;
+   440→}) {
+   441→  const { toast } = useToast();
+   442→  const [filter, setFilter] = useState("");
+   443→  const q = filter.trim().toLowerCase();
+   444→  const matches = (row: (string | number | null)[]) =>
+   445→    !q || row.some((c) => c !== null && String(c).toLowerCase().includes(q));
+   446→  const change = step.change?.table.toLowerCase() === table.name.toLowerCase() ? step.change : undefined;
+   447→  const added = new Set(change?.added ?? []);
+   448→  const updated = new Set(change?.updated ?? []);
+   449→  const removedRows = (change?.removed ?? [])
+   450→    .map((i) => prevTable?.rows[i])
+   451→    .filter((r): r is (string | number | null)[] => Array.isArray(r))
+   452→    .filter(matches);
+   453→  const hasDiff = added.size + updated.size + removedRows.length > 0;
+   454→  const types = table.types;
+   455→  const visibleRows = table.rows
+   456→    .map((row, ri) => ({ row, ri }))
+   457→    .filter(({ row }) => matches(row));
+   458→
+   459→  const copyCsv = async () => {
+   460→    const ok = await copyText(
+   461→      toCsv(table.columns, visibleRows.map(({ row }) => row)),
+   462→    );
+   463→    toast(
+   464→      ok
+   465→        ? {
+   466→            title: `Copied ${visibleRows.length} row${visibleRows.length === 1 ? "" : "s"} of ${table.name}`,
+   467→            description: "Table data is on your clipboard as CSV.",
+   468→          }
+   469→        : { title: "Copy failed", description: "Your browser blocked clipboard access." },
+   470→    );
+   471→  };
+   472→
+   473→  return (
+   474→    <div
+   475→      className={`overflow-hidden rounded-xl border bg-white dark:bg-zinc-900 shadow-sm transition-colors ${
+   476→        hasDiff ? "border-emerald-300 ring-1 ring-emerald-200 dark:border-emerald-800 dark:ring-emerald-900" : "border-zinc-200 dark:border-zinc-800"
+   477→      }`}
+   478→    >
+   479→      <div className="flex items-center gap-2 border-b border-zinc-100 dark:border-zinc-800/70 bg-zinc-50 px-3 py-2 dark:bg-zinc-900/40">
+   480→        <Popover>
+   481→          <PopoverTrigger asChild>
+   482→            <button
+   483→              className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 -mx-1 text-left transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
+   484→              aria-label={`Inspect schema of ${table.name}`}
+   485→              title="Click to inspect the schema (types, primary & foreign keys)"
+   486→            >
+   487→              <Table2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+   488→              <span className="truncate font-mono text-sm font-semibold text-zinc-800 dark:text-zinc-200 underline decoration-zinc-300 decoration-dotted underline-offset-4">
+   489→                {table.name}
+   490→              </span>
+   491→              <Info className="h-3 w-3 shrink-0 text-zinc-400 dark:text-zinc-500" aria-hidden />
+   492→            </button>
+   493→          </PopoverTrigger>
+   494→          <PopoverContent className="w-72 p-3" align="start">
+   495→            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+   496→              <Table2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+   497→              {table.name}
+   498→              <span className="ml-auto text-[10px] font-normal text-zinc-400 dark:text-zinc-500">schema</span>
+   499→            </div>
+   500→            <ul className="max-h-56 space-y-1 overflow-y-auto fc-scroll text-xs">
+   501→              {table.columns.map((c, ci) => {
+   502→                const isPk = table.pk?.some((p) => p.toLowerCase() === c.toLowerCase());
+   503→                const fk = table.fks?.find((f) => f.col.toLowerCase() === c.toLowerCase());
+   504→                return (
+   505→                  <li key={c} className="flex items-center gap-2 rounded-md bg-zinc-50 px-2 py-1 dark:bg-zinc-900/40">
+   506→                    <span className="font-mono font-semibold text-zinc-700 dark:text-zinc-200">{c}</span>
+   507→                    <span className="font-mono text-[10px] uppercase text-zinc-400 dark:text-zinc-500">
+   508→                      {table.types?.[ci] ?? ""}
+   509→                    </span>
+   510→                    {isPk && (
+   511→                      <span
+   512→                        className="flex shrink-0 items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+   513→                        title="Primary key"
+   514→                      >
+   515→                        <KeyRound className="h-2.5 w-2.5" aria-hidden />PK
+   516→                      </span>
+   517→                    )}
+   518→                    {fk && (
+   519→                      <span
+   520→                        className="ml-auto flex shrink-0 items-center gap-0.5 rounded bg-violet-100 px-1 py-0.5 font-mono text-[9px] font-semibold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300"
+   521→                        title={`Foreign key → ${fk.refTable}${fk.refCol ? `(${fk.refCol})` : ""}`}
+   522→                      >
+   523→                        <ArrowRight className="h-2.5 w-2.5" aria-hidden />
+   524→                        {fk.refTable}
+   525→                        {fk.refCol ? `.${fk.refCol}` : ""}
+   526→                      </span>
+   527→                    )}
+   528→                  </li>
+   529→                );
+   530→              })}
+   531→            </ul>
+   532→            {(table.pk?.length || table.fks?.length) && (
+   533→              <p className="mt-2 text-[10px] leading-relaxed text-zinc-400 dark:text-zinc-500">
+   534→                Hover a table name any time to inspect its schema.
+   535→              </p>
+   536→            )}
+   537→          </PopoverContent>
+   538→        </Popover>
+   539→        <div className="ml-auto flex shrink-0 items-center gap-1">
+   540→          <div className="relative">
+   541→            <Search
+   542→              className="pointer-events-none absolute left-1.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+   543→              aria-hidden
+   544→            />
+   545→            <input
+   546→              value={filter}
+   547→              onChange={(e) => setFilter(e.target.value)}
+   548→              placeholder="filter..."
+   549→              className="h-6 w-24 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pl-6 pr-1.5 font-mono text-[10px] text-zinc-700 dark:text-zinc-200 placeholder:text-zinc-300 dark:placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none sm:w-28"
+   550→              aria-label={`Filter rows of ${table.name}`}
+   551→              title={`Filter rows of ${table.name}`}
+   552→            />
+   553→          </div>
+   554→          <button
+   555→            onClick={copyCsv}
+   556→            disabled={table.rows.length === 0}
+   557→            className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 dark:text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-emerald-700 dark:hover:bg-zinc-700/70 dark:hover:text-emerald-300 disabled:opacity-40"
+   558→            aria-label={`Copy ${table.name} as CSV`}
+   559→            title={`Copy ${table.name} as CSV`}
+   560→          >
+   561→            <ClipboardCopy className="h-3.5 w-3.5" aria-hidden />
+   562→          </button>
+   563→        </div>
+   564→        <span className="shrink-0 rounded-full bg-zinc-200/80 px-2 py-0.5 dark:bg-zinc-700/80 text-[10px] font-semibold text-zinc-600 dark:text-zinc-300">
+   565→          {q
+   566→            ? `${visibleRows.length}/${table.rows.length} rows`
+   567→            : `${table.rows.length} ${table.rows.length === 1 ? "row" : "rows"}`}
+   568→        </span>
+   569→        <DiffBadge kind="add" count={added.size} />
+   570→        <DiffBadge kind="upd" count={updated.size} />
+   571→        <DiffBadge kind="del" count={removedRows.length} />
+   572→        {change?.newTable && (
+   573→          <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
+   574→            <Sparkle className="h-2.5 w-2.5" /> new
+   575→          </span>
+   576→        )}
+   577→      </div>
+   578→      {table.columns.length > 0 ? (
+   579→        <div className="max-h-72 overflow-y-auto fc-scroll">
+   580→          <table className="w-full border-collapse font-mono text-xs" aria-label={`Table ${table.name}`}>
+   581→            <thead>
+   582→              <tr>
+   583→                <th
+   584→                  className="w-8 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/40 px-2 py-1.5 text-right font-semibold text-zinc-300 dark:text-zinc-600"
+   585→                  aria-label="Row number"
+   586→                >
+   587→                  #
+   588→                </th>
+   589→                {table.columns.map((c, ci) => (
+   590→                  <th
+   591→                    key={c}
+   592→                    className="whitespace-nowrap border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/40 px-3 py-1.5 text-left text-zinc-500 dark:text-zinc-400"
+   593→                  >
+   594→                    <div className="font-semibold">{c}</div>
+   595→                    {types?.[ci] && (
+   596→                      <div className="text-[9px] font-medium uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+   597→                        {types[ci]}
+   598→                      </div>
+   599→                    )}
+   600→                  </th>
+   601→                ))}
+   602→              </tr>
+   603→            </thead>
+   604→            <tbody>
+   605→              {visibleRows.map(({ row, ri }) => {
+   606→                const isAdded = added.has(ri);
+   607→                const isUpdated = updated.has(ri);
+   608→                return (
+   609→                  <tr
+   610→                    key={ri}
+   611→                    className={`transition-colors ${
+   612→                      isAdded
+   613→                        ? "sql-row-add bg-emerald-50 dark:bg-emerald-900/60"
+   614→                        : isUpdated
+   615→                          ? "sql-row-upd bg-amber-50 dark:bg-amber-900/60"
+   616→                          : "hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+   617→                    }`}
+   618→                  >
+   619→                    <td
+   620→                      className={`border-b border-zinc-50 dark:border-zinc-800/60 px-2 py-1.5 text-right text-[10px] tabular-nums ${
+   621→                        isAdded ? "text-emerald-500" : isUpdated ? "text-amber-500" : "text-zinc-300 dark:text-zinc-600"
+   622→                      }`}
+   623→                    >
+   624→                      {ri + 1}
+   625→                    </td>
+   626→                    {row.map((cell, ci) => (
+   627→                      <td
+   628→                        key={ci}
+   629→                        className={`whitespace-nowrap border-b border-zinc-50 dark:border-zinc-800/60 px-3 py-1.5 ${cellClass(cell)}`}
+   630→                      >
+   631→                        {fmtCell(cell)}
+   632→                      </td>
+   633→                    ))}
+   634→                  </tr>
+   635→                );
+   636→              })}
+   637→              {removedRows.map((row, ri) => (
+   638→                <tr key={`ghost-${ri}`} className="sql-row-add bg-rose-50/70 dark:bg-rose-900/50" title="This row was deleted">
+   639→                  <td className="border-b border-rose-100 dark:border-rose-900 px-2 py-1.5 text-right text-[10px] text-rose-400">
+   640→                    <CircleMinus className="ml-auto h-3 w-3" aria-hidden />
+   641→                  </td>
+   642→                  {row.map((cell, ci) => (
+   643→                    <td
+   644→                      key={ci}
+   645→                      className="whitespace-nowrap border-b border-rose-100 dark:border-rose-900 px-3 py-1.5 font-mono text-xs text-rose-400 line-through"
+   646→                    >
+   647→                      {fmtCell(cell)}
+   648→                    </td>
+   649→                  ))}
+   650→                </tr>
+   651→              ))}
+   652→            </tbody>
+   653→          </table>
+   654→          {table.rows.length === 0 && removedRows.length === 0 ? (
+   655→            <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-zinc-400 dark:text-zinc-500">
+   656→              <PlusCircle className="h-3.5 w-3.5" /> no rows yet
+   657→            </p>
+   658→          ) : q && visibleRows.length === 0 && removedRows.length === 0 ? (
+   659→            <p className="px-3 py-3 text-xs text-zinc-400 dark:text-zinc-500">
+   660→              no rows match “{filter.trim()}”
+   661→            </p>
+   662→          ) : null}
+   663→        </div>
+   664→      ) : (
+   665→        <p className="px-3 py-3 text-xs text-zinc-400 dark:text-zinc-500">empty table</p>
+   666→      )}
+   667→    </div>
+   668→  );
+   669→}
+   670→
+   671→/* -------------------------------------------------------------------------- */
+   672→/* Main view                                                                  */
+   673→/* -------------------------------------------------------------------------- */
+   674→
+   675→export function SqlTablesView({
+   676→  run,
+   677→  stepIdx,
+   678→  onJump,
+   679→}: {
+   680→  run: SqlRunResult;
+   681→  stepIdx: number;
+   682→  onJump: (i: number) => void;
+   683→}) {
+   684→  const idx = Math.min(Math.max(stepIdx, 0), run.steps.length - 1);
+   685→  const step = run.steps[idx];
+   686→  const prev = idx > 0 ? run.steps[idx - 1] : null;
+   687→  const chipRefs = useRef<(HTMLButtonElement | null)[]>([]);
+   688→  const [planMode, setPlanMode] = useState<"chips" | "funnel">("chips");
+   689→
+   690→  // keep the active statement chip visible in the strip
+   691→  useEffect(() => {
+   692→    chipRefs.current[idx]?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+   693→  }, [idx]);
+   694→
+   695→  if (!step) return null;
+   696→
+   697→  const dropped = step.change?.droppedTable
+   698→    ? prev?.db.find((t) => t.name.toLowerCase() === step.change!.table.toLowerCase())
+   699→    : undefined;
+   700→
+   701→  // show the table that just changed first, the rest keep their order
+   702→  const changedName = step.change?.table.toLowerCase();
+   703→  const tables = [...step.db].sort(
+   704→    (a, b) =>
+   705→      (a.name.toLowerCase() === changedName ? 0 : 1) - (b.name.toLowerCase() === changedName ? 0 : 1),
+   706→  );
+   707→
+   708→  const totalRows = step.db.reduce((n, t) => n + t.rows.length, 0);
+   709→  const meta = KIND_META[step.kind] ?? KIND_META.select;
+   710→
+   711→  return (
+   712→    <div className="flex h-full min-h-0 flex-col gap-3">
+   713→      {/* statement strip: click to jump to a statement */}
+   714→      <div
+   715→        className="flex gap-1.5 overflow-x-auto pb-1 fc-scroll"
+   716→        role="group"
+   717→        aria-label="Statements in the script"
+   718→      >
+   719→        {run.steps.map((s, i) => {
+   720→          const km = KIND_META[s.kind] ?? KIND_META.select;
+   721→          const visited = i <= idx;
+   722→          return (
+   723→            <button
+   724→              key={i}
+   725→              ref={(el) => {
+   726→                chipRefs.current[i] = el;
+   727→              }}
+   728→              onClick={() => onJump(i)}
+   729→              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+   730→                i === idx
+   731→                  ? km.chipActive
+   732→                  : visited
+   733→                    ? km.chipIdle
+   734→                    : "border-dashed border-zinc-200 dark:border-zinc-800 bg-white text-zinc-400 dark:text-zinc-500 hover:border-zinc-300 hover:text-zinc-500 dark:bg-zinc-800 dark:hover:border-zinc-600 dark:hover:text-zinc-400"
+   735→              }`}
+   736→              title={s.desc}
+   737→              aria-label={`Jump to statement ${i + 1}: ${km.label}`}
+   738→              aria-pressed={i === idx}
+   739→            >
+   740→              <span className={`inline-block h-2 w-2 rounded-full ${km.dot}`} aria-hidden />
+   741→              <span className="font-mono">{i + 1}</span>
+   742→              <span>{km.label}</span>
+   743→              {s.target && (
+   744→                <span className="hidden font-mono text-[10px] opacity-70 sm:inline">{s.target}</span>
+   745→              )}
+   746→              {s.error && <span aria-hidden className="text-rose-500">!</span>}
+   747→            </button>
+   748→          );
+   749→        })}
+   750→      </div>
+   751→
+   752→      {/* current statement + affected rows */}
+   753→      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 dark:border-emerald-900 dark:bg-emerald-950/40">
+   754→        <div className="flex items-center gap-2">
+   755→          <span
+   756→            className={`inline-block h-2 w-2 shrink-0 rounded-full ${meta.dot}`}
+   757→            aria-hidden
+   758→            title={meta.label}
+   759→          />
+   760→          <code className="block min-w-0 flex-1 truncate font-mono text-xs font-medium text-zinc-800 dark:text-zinc-200" title={step.sql}>
+   761→            {step.sql}
+   762→          </code>
+   763→          {typeof step.affected === "number" && (
+   764→            <span className="shrink-0 rounded-full bg-emerald-200/70 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
+   765→              {step.affected} row{step.affected === 1 ? "" : "s"}
+   766→            </span>
+   767→          )}
+   768→        </div>
+   769→        <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-300">{step.desc}</p>
+   770→      </div>
+   771→
+   772→      {/* query pipeline: chips or funnel, how rows flow through each clause */}
+   773→      {step.pipeline && step.pipeline.length > 0 && (
+   774→        <div className="flex flex-col gap-1">
+   775→          <div className="flex justify-end">
+   776→            <button
+   777→              onClick={() => setPlanMode((m) => (m === "chips" ? "funnel" : "chips"))}
+   778→              className="flex items-center gap-1 rounded-full border border-zinc-200 dark:border-zinc-800 bg-white px-2 py-0.5 text-[10px] font-semibold text-zinc-500 transition-colors hover:border-emerald-300 hover:text-emerald-700 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:border-emerald-700 dark:hover:text-emerald-300"
+   779→              aria-pressed={planMode === "funnel"}
+   780→              aria-label={planMode === "chips" ? "Switch query plan to funnel view" : "Switch query plan to chip view"}
+   781→              title={planMode === "chips" ? "Show the plan as a row-count funnel" : "Show the plan as compact chips"}
+   782→            >
+   783→              {planMode === "chips" ? (
+   784→                <>
+   785→                  <Filter className="h-3 w-3" aria-hidden /> funnel
+   786→                </>
+   787→              ) : (
+   788→                <>
+   789→                  <ListOrdered className="h-3 w-3" aria-hidden /> chips
+   790→                </>
+   791→              )}
+   792→            </button>
+   793→          </div>
+   794→          {planMode === "chips" ? (
+   795→            <PipelineStrip stages={step.pipeline} />
+   796→          ) : (
+   797→            <QueryFunnel stages={step.pipeline} />
+   798→          )}
+   799→        </div>
+   800→      )}
+   801→
+   802→      {/* join flow: which rows matched, which were dropped or NULL-padded */}
+   803→      {step.join && <JoinFlow step={step} />}
+   804→
+   805→      {/* tables */}
+   806→      <div className="min-h-0 flex-1 overflow-y-auto fc-scroll">
+   807→        <div className="mb-2 flex items-center gap-2 px-0.5">
+   808→          <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+   809→            database
+   810→          </span>
+   811→          <span className="h-px flex-1 bg-zinc-100 dark:bg-zinc-800" aria-hidden />
+   812→          <span className="font-mono text-[10px] font-semibold text-zinc-400 dark:text-zinc-500">
+   813→            {step.db.length} table{step.db.length === 1 ? "" : "s"} · {totalRows} row
+   814→            {totalRows === 1 ? "" : "s"}
+   815→          </span>
+   816→        </div>
+   817→        {step.db.length === 0 && !dropped ? (
+   818→          <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 text-sm dark:border-zinc-600 dark:bg-zinc-900/40 text-zinc-400 dark:text-zinc-500">
+   819→            <Database className="h-8 w-8" aria-hidden />
+   820→            Empty database — run a CREATE TABLE to get started
+   821→          </div>
+   822→        ) : (
+   823→          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+   824→            {tables.map((t) => (
+   825→              <TableCard
+   826→                key={t.name}
+   827→                table={t}
+   828→                prevTable={prev?.db.find((x) => x.name.toLowerCase() === t.name.toLowerCase())}
+   829→                step={step}
+   830→              />
+   831→            ))}
+   832→            {dropped && (
+   833→              <div
+   834→                className="rounded-xl border-2 border-dashed border-rose-300 bg-rose-50/60 p-3 dark:border-rose-800 dark:bg-rose-950/40"
+   835→                aria-label={`Dropped table ${dropped.name}`}
+   836→              >
+   837→                <div className="mb-2 flex items-center gap-2">
+   838→                  <Trash2 className="h-4 w-4 text-rose-500" aria-hidden />
+   839→                  <span className="font-mono text-sm font-semibold text-rose-600 dark:text-rose-400 line-through">
+   840→                    {dropped.name}
+   841→                  </span>
+   842→                  <span className="ml-auto rounded-full bg-rose-200 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-900/60 dark:text-rose-300">
+   843→                    dropped
+   844→                  </span>
+   845→                </div>
+   846→                <table className="w-full border-collapse font-mono text-xs opacity-60" aria-hidden>
+   847→                  <thead>
+   848→                    <tr>
+   849→                      {dropped.columns.map((c) => (
+   850→                        <th key={c} className="border-b border-rose-200 px-3 py-1.5 text-left dark:border-rose-900 text-rose-400">
+   851→                          {c}
+   852→                        </th>
+   853→                      ))}
+   854→                    </tr>
+   855→                  </thead>
+   856→                  <tbody>
+   857→                    {dropped.rows.map((row, ri) => (
+   858→                      <tr key={ri}>
+   859→                        {row.map((cell, ci) => (
+   860→                          <td
+   861→                            key={ci}
+   862→                            className="border-b border-rose-100 dark:border-rose-900 px-3 py-1.5 text-rose-400 line-through"
+   863→                          >
+   864→                            {fmtCell(cell)}
+   865→                          </td>
+   866→                        ))}
+   867→                      </tr>
+   868→                    ))}
+   869→                  </tbody>
+   870→                </table>
+   871→              </div>
+   872→            )}
+   873→          </div>
+   874→        )}
+   875→      </div>
+   876→    </div>
+   877→  );
+   878→}
+   879→

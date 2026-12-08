@@ -976,4 +976,41 @@ SELECT DISTINCT region, product FROM sales;
 SELECT region, COUNT(*) AS n, AVG(amount) AS avg_sale
 FROM sales GROUP BY region ORDER BY avg_sale DESC LIMIT 2;`,
   },
+  {
+    id: "sql-transactions",
+    name: "Transactions",
+    description: "BEGIN, COMMIT and ROLLBACK — stage changes, keep them or undo them",
+    language: "sql",
+    code: `-- Bank account: every transfer should happen completely or not at all
+CREATE TABLE accounts (
+  id INT PRIMARY KEY,
+  owner TEXT,
+  balance INT
+);
+
+INSERT INTO accounts VALUES (1, 'Ada', 100), (2, 'Linus', 50);
+
+-- Transaction 1: a valid transfer — stage it, then make it permanent
+BEGIN;
+
+UPDATE accounts SET balance = 80 WHERE id = 1;
+UPDATE accounts SET balance = 70 WHERE id = 2;
+
+SELECT * FROM accounts;
+
+COMMIT;
+
+-- Transaction 2: an overdrawn transfer — stage it, then undo everything
+BEGIN;
+
+UPDATE accounts SET balance = 0 WHERE id = 1;
+UPDATE accounts SET balance = 120 WHERE id = 2;
+
+SELECT * FROM accounts;
+
+ROLLBACK;
+
+-- The ROLLBACK restored the committed state: 80 and 70
+SELECT * FROM accounts;`,
+  },
 ];
