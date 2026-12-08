@@ -32,6 +32,7 @@ import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
 import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
 import { SqlLearnPanel } from "@/components/visualizer/SqlLearnPanel";
 import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
+import { CommandPalette, type PaletteCommand } from "@/components/visualizer/CommandPalette";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
   applyEvents,
@@ -102,7 +103,21 @@ import {
   PanelRightOpen,
   PanelTopClose,
   PanelTopOpen,
+  Command as CommandIcon,
+  ChevronFirst,
+  ChevronLast,
+  Sun,
+  SunMoon,
+  Moon,
+  Terminal,
+  Brain,
+  Eye,
+  ListTree,
+  Timer,
+  LineChart,
+  Languages as LanguagesIcon,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import {
   Dialog,
   DialogContent,
@@ -124,6 +139,7 @@ const SPEEDS = [
 ];
 
 const SHORTCUTS = [
+  { keys: "Ctrl/⌘ + K", label: "Command palette" },
   { keys: "Space", label: "Play / pause" },
   { keys: "→", label: "Next step" },
   { keys: "←", label: "Previous step" },
@@ -242,6 +258,8 @@ export default function Home() {
   const [breakpoints, setBreakpoints] = useState<Set<number>>(new Set());
   const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const { setTheme } = useTheme();
   const [schemaOpen, setSchemaOpen] = useState(false);
   // query history: last SQL scripts that were actually run (persisted)
   const [sqlHistory, setSqlHistory] = useState<string[]>([]);
@@ -1055,6 +1073,82 @@ export default function Home() {
     }
   };
 
+  // --------------------------- command palette -------------------------------
+  const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const noSteps = steps.length === 0;
+    const panel = (value: string, label: string, icon: React.ReactNode): PaletteCommand => ({
+      group: "Panels",
+      label,
+      icon,
+      action: () => setSideTab(value),
+      disabled: value === "sqllearn" && !isSql,
+    });
+    return [
+      // execution
+      { group: "Execution", label: "Visualize code", icon: <Workflow className="h-4 w-4" />, shortcut: "⌘↵", action: runVisualize },
+      {
+        group: "Execution",
+        label: playing ? "Pause playback" : "Play from current step",
+        icon: playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />,
+        shortcut: "Space",
+        action: () => {
+          setPausedByBreakpoint(false);
+          setPlaying((p) => !p);
+        },
+        disabled: noSteps || predictMode,
+      },
+      { group: "Execution", label: "Next step", icon: <ChevronRight className="h-4 w-4" />, shortcut: "→", action: requestNext, disabled: noSteps },
+      { group: "Execution", label: "Previous step", icon: <ChevronLeft className="h-4 w-4" />, shortcut: "←", action: () => { stop(); setStepIdx((i) => Math.max(i - 1, 0)); }, disabled: noSteps },
+      { group: "Execution", label: "Jump to first step", icon: <ChevronFirst className="h-4 w-4" />, shortcut: "Home", action: () => { stop(); setStepIdx(0); }, disabled: noSteps },
+      { group: "Execution", label: "Jump to last step", icon: <ChevronLast className="h-4 w-4" />, shortcut: "End", action: () => { stop(); setStepIdx(Math.max(steps.length - 1, 0)); }, disabled: noSteps },
+      // view
+      { group: "View", label: "Toggle light / dark theme", icon: <SunMoon className="h-4 w-4" />, shortcut: "Shift+D", action: () => setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark") },
+      { group: "View", label: focusMode ? "Exit focus mode" : "Toggle focus mode", icon: <Maximize2 className="h-4 w-4" />, shortcut: "F", action: () => setFocusMode((v) => !v) },
+      { group: "View", label: narrate ? "Disable voice narration" : "Enable voice narration", icon: <AudioLines className="h-4 w-4" />, shortcut: "N", action: () => setNarrate((v) => !v) },
+      { group: "View", label: sfxOn ? "Mute sound effects" : "Enable sound effects", icon: sfxOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />, shortcut: "S", action: () => setSfxOn((v) => !v) },
+      { group: "View", label: loop ? "Disable loop playback" : "Loop playback", icon: <Repeat className="h-4 w-4" />, shortcut: "L", action: () => setLoop((l) => !l) },
+      // inspector panels
+      panel("vars", "Open Variables panel", <Code2 className="h-4 w-4" />),
+      panel("console", "Open Output panel", <Terminal className="h-4 w-4" />),
+      panel("memory", "Open Memory panel", <Layers className="h-4 w-4" />),
+      panel("stack", "Open Call stack panel", <ListTree className="h-4 w-4" />),
+      panel("tree", "Open Recursion tree panel", <Eye className="h-4 w-4" />),
+      panel("complexity", "Open Big-O panel", <Timer className="h-4 w-4" />),
+      panel("charts", "Open Charts panel", <LineChart className="h-4 w-4" />),
+      panel("quiz", "Open Quiz panel", <Target className="h-4 w-4" />),
+      panel("ai", "Open AI tutor panel", <Brain className="h-4 w-4" />),
+      panel("progress", "Open Learning progress panel", <Flame className="h-4 w-4" />),
+      ...(isSql ? [panel("sqllearn", "Open SQL Learn lab", <GraduationCap className="h-4 w-4" />)] : []),
+      // languages
+      ...LANGUAGES.map((l) => ({
+        group: "Language",
+        label: `Switch to ${l.label}`,
+        icon: <LanguagesIcon className="h-4 w-4" />,
+        action: () => setLanguage(l.id),
+        disabled: l.id === language,
+      })),
+      // examples for the current language
+      ...langSamples.map((s) => ({
+        group: "Examples",
+        label: `Load example: ${s.name}`,
+        icon: <Code2 className="h-4 w-4" />,
+        action: () => loadSample(s.id),
+      })),
+      // share & export
+      { group: "Share & export", label: "Copy share link", icon: <Share2 className="h-4 w-4" />, action: copyShareLink },
+      { group: "Share & export", label: "Export execution report (Markdown)", icon: <FileDown className="h-4 w-4" />, action: exportReport, disabled: noSteps },
+      { group: "Share & export", label: "Download flowchart as PNG", icon: <Download className="h-4 w-4" />, action: () => window.dispatchEvent(new CustomEvent("cv-export-flowchart", { detail: "png" })), disabled: noSteps },
+      { group: "Share & export", label: "Download flowchart as SVG", icon: <Download className="h-4 w-4" />, action: () => window.dispatchEvent(new CustomEvent("cv-export-flowchart", { detail: "svg" })), disabled: noSteps },
+      // editor
+      { group: "Editor", label: "Clear the editor", icon: <Eraser className="h-4 w-4" />, action: clearEditor },
+      { group: "Editor", label: "Show keyboard shortcuts", icon: <Keyboard className="h-4 w-4" />, shortcut: "?", action: () => setShortcutsOpen(true) },
+      ...(isSql ? [{ group: "Editor", label: "Open schema designer", icon: <Table2 className="h-4 w-4" />, action: () => setSchemaOpen(true) }] : []),
+    ];
+  }, [
+    steps.length, playing, predictMode, requestNext, stop, focusMode, narrate, sfxOn, loop,
+    isSql, language, langSamples, loadSample, runVisualize, copyShareLink, exportReport, clearEditor, setTheme,
+  ]);
+
   // auto-scroll console output
   useEffect(() => {
     const el = outputRef.current;
@@ -1090,7 +1184,19 @@ export default function Home() {
             <span className="hidden md:inline">run</span>
             <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">?</kbd>
             <span className="hidden md:inline">help</span>
+            <kbd className="hidden rounded border border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 px-1.5 py-0.5 font-mono md:inline">⌘K</kbd>
+            <span className="hidden md:inline">commands</span>
             <ThemeToggle />
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Open command palette"
+              title="Command palette (Ctrl/⌘ + K)"
+            >
+              <CommandIcon className="h-4 w-4" />
+            </Button>
             <Button
               variant="ghost"
               size="icon"
@@ -2225,6 +2331,13 @@ export default function Home() {
           )}
         </div>
       </main>
+
+      {/* command palette (Ctrl/⌘ + K) */}
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={paletteCommands}
+      />
 
       {/* keyboard shortcuts dialog */}
       <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>

@@ -360,6 +360,17 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
     [isDark, toast],
   );
 
+  // the command palette triggers exports through a window event (it has no
+  // direct handle on this component's refs)
+  useEffect(() => {
+    const onExport = (e: Event) => {
+      const format = (e as CustomEvent<string>).detail === "svg" ? "svg" : "png";
+      exportImage(format);
+    };
+    window.addEventListener("cv-export-flowchart", onExport);
+    return () => window.removeEventListener("cv-export-flowchart", onExport);
+  }, [exportImage]);
+
   const sectionMap = useMemo(() => {
     const m = new Map<string, { startY: number; label: string; kind: string }>();
     for (const s of flow.sections) m.set(s.id, s);
