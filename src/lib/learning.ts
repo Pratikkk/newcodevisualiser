@@ -15,6 +15,7 @@ export interface LearningStats {
   dailyCompleted: string[]; // ISO dates on which the daily challenge was finished
   sqlChallenges: string[]; // ids of completed SQL query challenges
   srsReviews: number; // spaced-repetition reviews completed
+  bugHuntSolved: string[]; // ids of perfectly solved bug hunts
 }
 
 export interface LearningState {
@@ -43,6 +44,7 @@ export const EMPTY_LEARNING: LearningState = {
     dailyCompleted: [],
     sqlChallenges: [],
     srsReviews: 0,
+    bugHuntSolved: [],
   },
 };
 
@@ -59,7 +61,8 @@ export type XpEvent =
   | { type: "share" }
   | { type: "daily-challenge" }
   | { type: "sql-challenge"; id: string }
-  | { type: "srs-review"; correct: number; total: number };
+  | { type: "srs-review"; correct: number; total: number }
+  | { type: "bug-hunt"; id: string; found: number; total: number };
 
 const STREAK_5_BONUS = 20;
 const QUIZ_PERFECT_BONUS = 15;
@@ -129,6 +132,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "challenge-accepted", title: "Challenge Accepted", description: "Complete a daily challenge", icon: "target" },
   { id: "sql-sensei", title: "SQL Sensei", description: "Complete 3 SQL query challenges", icon: "medal" },
   { id: "spaced-learner", title: "Spaced Learner", description: "Complete 10 spaced-repetition reviews", icon: "brain" },
+  { id: "bug-hunter", title: "Bug Hunter", description: "Perfectly solve 3 bug hunts", icon: "bug" },
   { id: "dedicated", title: "Dedicated", description: "Reach 1000 XP", icon: "trophy" },
 ];
 
@@ -151,6 +155,7 @@ function evaluateAchievements(s: LearningState): string[] {
   check("challenge-accepted", s.stats.dailyCompleted.length >= 1);
   check("sql-sensei", (s.stats.sqlChallenges ?? []).length >= 3);
   check("spaced-learner", s.stats.srsReviews >= 10);
+  check("bug-hunter", (s.stats.bugHuntSolved ?? []).length >= 3);
   check("dedicated", s.xp >= 1000);
   return unlocked;
 }
@@ -193,6 +198,8 @@ export function applyEvents(state: LearningState, events: XpEvent[]): AwardResul
       ...state.stats,
       languages: [...state.stats.languages],
       dailyCompleted: [...state.stats.dailyCompleted],
+      sqlChallenges: [...(state.stats.sqlChallenges ?? [])],
+      bugHuntSolved: [...(state.stats.bugHuntSolved ?? [])],
     },
   };
   const beforeLevel = levelForXp(s.xp).level;
@@ -269,6 +276,14 @@ export function applyEvents(state: LearningState, events: XpEvent[]): AwardResul
         gained += ev.correct * 2;
         if (ev.total > 0 && ev.correct === ev.total) {
           gained += SRS_PERFECT_BONUS;
+        }
+        break;
+      }
+      case "bug-hunt": {
+        s.stats.bugHuntSolved ??= [];
+        if (!s.stats.bugHuntSolved.includes(ev.id)) {
+          s.stats.bugHuntSolved.push(ev.id);
+          gained += 25;
         }
         break;
       }

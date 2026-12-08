@@ -14,6 +14,7 @@ import { computeVisualState } from "@/lib/visual-state";
 import { classifyStepSound, sfx } from "@/lib/sounds";
 import { copyText, downloadText } from "@/lib/csv";
 import { loadSrs, reviewStats } from "@/lib/srs";
+import { Bug } from "lucide-react";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
@@ -24,6 +25,7 @@ import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
 import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
 import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
 import { QuizPanel } from "@/components/visualizer/QuizPanel";
+import { BugHuntPanel } from "@/components/visualizer/BugHuntPanel";
 import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
@@ -1116,6 +1118,7 @@ export default function Home() {
       panel("complexity", "Open Big-O panel", <Timer className="h-4 w-4" />),
       panel("charts", "Open Charts panel", <LineChart className="h-4 w-4" />),
       panel("quiz", "Open Quiz panel", <Target className="h-4 w-4" />),
+      panel("bugs", "Open Bug hunt panel", <Bug className="h-4 w-4" />),
       panel("ai", "Open AI tutor panel", <Brain className="h-4 w-4" />),
       panel("progress", "Open Learning progress panel", <Flame className="h-4 w-4" />),
       ...(isSql ? [panel("sqllearn", "Open SQL Learn lab", <GraduationCap className="h-4 w-4" />)] : []),
@@ -2043,6 +2046,7 @@ export default function Home() {
                   <TabsTrigger value="complexity" className="shrink-0 px-2.5 text-[11px]" title="Time complexity">Big-O</TabsTrigger>
                   <TabsTrigger value="charts" className="shrink-0 px-2.5 text-[11px]" title="Execution charts">Charts</TabsTrigger>
                   <TabsTrigger value="quiz" className="shrink-0 px-2.5 text-[11px]" title="Quiz mode">Quiz</TabsTrigger>
+                  <TabsTrigger value="bugs" className="shrink-0 px-2.5 text-[11px]" title="Bug hunt mode — find the injected bugs">Bugs</TabsTrigger>
                   <TabsTrigger value="ai" className="shrink-0 px-2.5 text-[11px]" title="AI tutor">AI</TabsTrigger>
                   <TabsTrigger value="progress" className="shrink-0 px-2.5 text-[11px]" title="Learning progress">Progress</TabsTrigger>
                 </TabsList>
@@ -2291,6 +2295,20 @@ export default function Home() {
                     onComplete={(correct, total) => award([{ type: "quiz", correct, total }])}
                     onReview={(correct, total) => award([{ type: "srs-review", correct, total }])}
                     onReviewed={refreshSrs}
+                  />
+                </TabsContent>
+
+                <TabsContent value="bugs" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                  <BugHuntPanel
+                    solvedIds={learning.stats.bugHuntSolved ?? []}
+                    onLoad={(buggyCode) => {
+                      setLanguage("javascript");
+                      setCode(buggyCode);
+                      visualize(buggyCode, "javascript");
+                    }}
+                    onSolved={(id, found, total) =>
+                      award([{ type: "bug-hunt", id, found, total }])
+                    }
                   />
                 </TabsContent>
 

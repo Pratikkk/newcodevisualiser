@@ -31,6 +31,7 @@ import {
   Medal,
   Brain,
   History,
+  Bug,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -49,6 +50,7 @@ const ICONS: Record<string, LucideIcon> = {
   trophy: Trophy,
   medal: Medal,
   brain: Brain,
+  bug: Bug,
 };
 
 interface ChallengeInfo {
