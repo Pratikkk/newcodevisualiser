@@ -274,6 +274,13 @@ function JoinFlow({ step }: { step: SqlStep }) {
   const primaryName = isRight ? join.rightTable : join.leftTable;
   const primaryRows = isRight ? join.rightRows : join.leftRows;
   const primaryCounts = isRight ? (join.rightMatchCounts ?? []) : join.leftMatchCounts;
+  // source table rows for the pill labels — taken from the step's db snapshot.
+  // SELECT never mutates tables, so the snapshot rows line up with the join
+  // match counts computed during the scan.
+  const leftTableData = step.db.find((t) => t.name === join.leftTable);
+  const rightTableData = step.db.find((t) => t.name === join.rightTable);
+  const left = { rows: leftTableData?.rows ?? [] };
+  const right = { rows: rightTableData?.rows ?? [] };
   const primarySrc = isRight ? right : left;
   const secondaryName = isRight ? join.leftTable : join.rightTable;
   const secondaryRows = isRight ? join.leftRows : join.rightRows;
