@@ -14,6 +14,7 @@ export interface LearningStats {
   shares: number;
   dailyCompleted: string[]; // ISO dates on which the daily challenge was finished
   sqlChallenges: string[]; // ids of completed SQL query challenges
+  srsReviews: number; // spaced-repetition reviews completed
 }
 
 export interface LearningState {
@@ -41,6 +42,7 @@ export const EMPTY_LEARNING: LearningState = {
     shares: 0,
     dailyCompleted: [],
     sqlChallenges: [],
+    srsReviews: 0,
   },
 };
 
@@ -56,10 +58,12 @@ export type XpEvent =
   | { type: "breakpoint" }
   | { type: "share" }
   | { type: "daily-challenge" }
-  | { type: "sql-challenge"; id: string };
+  | { type: "sql-challenge"; id: string }
+  | { type: "srs-review"; correct: number; total: number };
 
 const STREAK_5_BONUS = 20;
 const QUIZ_PERFECT_BONUS = 15;
+const SRS_PERFECT_BONUS = 10;
 
 // ---------------------------------------------------------------------------
 // Levels — cumulative XP needed for level n is 50 * n * (n-1), so the gap to
@@ -124,6 +128,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: "ten-programs", title: "Ten Programs", description: "Visualize 10 programs", icon: "layers" },
   { id: "challenge-accepted", title: "Challenge Accepted", description: "Complete a daily challenge", icon: "target" },
   { id: "sql-sensei", title: "SQL Sensei", description: "Complete 3 SQL query challenges", icon: "medal" },
+  { id: "spaced-learner", title: "Spaced Learner", description: "Complete 10 spaced-repetition reviews", icon: "brain" },
   { id: "dedicated", title: "Dedicated", description: "Reach 1000 XP", icon: "trophy" },
 ];
 
@@ -145,6 +150,7 @@ function evaluateAchievements(s: LearningState): string[] {
   check("ten-programs", s.stats.visualizations >= 10);
   check("challenge-accepted", s.stats.dailyCompleted.length >= 1);
   check("sql-sensei", (s.stats.sqlChallenges ?? []).length >= 3);
+  check("spaced-learner", s.stats.srsReviews >= 10);
   check("dedicated", s.xp >= 1000);
   return unlocked;
 }
@@ -255,6 +261,14 @@ export function applyEvents(state: LearningState, events: XpEvent[]): AwardResul
         if (!s.stats.sqlChallenges.includes(ev.id)) {
           s.stats.sqlChallenges.push(ev.id);
           gained += 25;
+        }
+        break;
+      }
+      case "srs-review": {
+        s.stats.srsReviews += ev.total;
+        gained += ev.correct * 2;
+        if (ev.total > 0 && ev.correct === ev.total) {
+          gained += SRS_PERFECT_BONUS;
         }
         break;
       }

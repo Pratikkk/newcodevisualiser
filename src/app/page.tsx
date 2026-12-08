@@ -13,6 +13,7 @@ import { analyzeComplexity, ComplexityReport } from "@/lib/complexity";
 import { computeVisualState } from "@/lib/visual-state";
 import { classifyStepSound, sfx } from "@/lib/sounds";
 import { copyText, downloadText } from "@/lib/csv";
+import { loadSrs, reviewStats } from "@/lib/srs";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
@@ -218,6 +219,9 @@ const CODE_EXT: Record<string, string> = {
 const KNOWN_LANGS = new Set(LANGUAGES.map((l) => l.id));
 const langLabel = (id: string) => LANGUAGES.find((l) => l.id === id)?.label ?? id;
 
+/** zero-state review stats used before mount (keeps SSR and client match) */
+const EMPTY_REVIEW = { total: 0, dueNow: 0, mastered: 0, learning: 0, nextDueInDays: -1 };
+
 export default function Home() {
   const [language, setLanguage] = useState<string>("javascript");
   const [code, setCode] = useState<string>(SAMPLES[0].code);
@@ -297,6 +301,20 @@ export default function Home() {
   const [learning, setLearning] = useState<LearningState>(EMPTY_LEARNING);
   const learningRef = useRef(learning);
   learningRef.current = learning;
+
+  // spaced-repetition stats: bumped whenever a review lands or after mount
+  // (cards live in localStorage, so they are read client-side only — gated
+  // behind `srsMounted` so the first client render matches the server HTML)
+  const [srsMounted, setSrsMounted] = useState(false);
+  const [srsTick, setSrsTick] = useState(0);
+  const refreshSrs = useCallback(() => setSrsTick((t) => t + 1), []);
+  const review = useMemo(
+    () => (srsMounted ? reviewStats(loadSrs()) : EMPTY_REVIEW),
+    [srsMounted, srsTick],
+  );
+  useEffect(() => {
+    setSrsMounted(true);
+  }, []);
 
   // apply XP events, persist progress and toast achievements / level ups
   const award = useCallback(
@@ -1336,13 +1354,19 @@ export default function Home() {
                     onClick={() => setSideTab("progress")}
                     className="flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-zinc-600 dark:text-zinc-300 transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-emerald-700 dark:hover:text-emerald-300"
                     aria-label="Open learning progress"
-                    title={`Learning progress — level ${levelForXp(learning.xp).level} (${levelForXp(learning.xp).title}), ${learning.streakDays}-day streak`}
+                    title={`Learning progress — level ${levelForXp(learning.xp).level} (${levelForXp(learning.xp).title}), ${learning.streakDays}-day streak${review.dueNow > 0 ? `, ${review.dueNow} review${review.dueNow === 1 ? "" : "s"} due` : ""}`}
                   >
                     <Flame
                       className={`h-3.5 w-3.5 ${learning.streakDays > 0 ? "text-amber-500" : "text-zinc-400 dark:text-zinc-500 dark:text-zinc-400"}`}
                       aria-hidden
                     />
                     <span className="font-mono">LVL {levelForXp(learning.xp).level}</span>
+                    {review.dueNow > 0 && (
+                      <span
+                        className="ml-0.5 h-1.5 w-1.5 rounded-full bg-amber-500"
+                        aria-hidden
+                      />
+                    )}
                   </button>
                   <Button
                     variant="ghost"
@@ -2159,6 +2183,8 @@ export default function Home() {
                     language={language}
                     output={allOutputs}
                     onComplete={(correct, total) => award([{ type: "quiz", correct, total }])}
+                    onReview={(correct, total) => award([{ type: "srs-review", correct, total }])}
+                    onReviewed={refreshSrs}
                   />
                 </TabsContent>
 
@@ -2190,6 +2216,7 @@ export default function Home() {
                         : undefined
                     }
                     onLoadChallenge={() => dailyChallenge && loadSample(dailyChallenge.sampleId)}
+                    review={review}
                   />
                 </TabsContent>
               </Tabs>

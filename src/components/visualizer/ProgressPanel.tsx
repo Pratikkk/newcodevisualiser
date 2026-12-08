@@ -8,6 +8,7 @@ import {
   levelForXp,
   type LearningState,
 } from "@/lib/learning";
+import type { ReviewStats } from "@/lib/srs";
 import {
   Flame,
   Trophy,
@@ -28,6 +29,8 @@ import {
   Lock,
   Zap,
   Medal,
+  Brain,
+  History,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -45,6 +48,7 @@ const ICONS: Record<string, LucideIcon> = {
   target: Target,
   trophy: Trophy,
   medal: Medal,
+  brain: Brain,
 };
 
 interface ChallengeInfo {
@@ -58,6 +62,7 @@ interface Props {
   learning: LearningState;
   challenge?: ChallengeInfo;
   onLoadChallenge: () => void;
+  review?: ReviewStats;
 }
 
 function Stat({ value, label }: { value: number | string; label: string }) {
@@ -69,7 +74,7 @@ function Stat({ value, label }: { value: number | string; label: string }) {
   );
 }
 
-export function ProgressPanel({ learning, challenge, onLoadChallenge }: Props) {
+export function ProgressPanel({ learning, challenge, onLoadChallenge, review }: Props) {
   const lvl = levelForXp(learning.xp);
   const pct = Math.min(100, Math.round((lvl.into / lvl.need) * 100));
   const unlockedCount = Object.keys(learning.achievements).length;
@@ -178,6 +183,46 @@ export function ProgressPanel({ learning, challenge, onLoadChallenge }: Props) {
             <p className="mt-2 text-[11px] text-zinc-400 dark:text-zinc-500">Loading today&apos;s challenge...</p>
           )}
         </div>
+
+        {/* spaced repetition */}
+        {review && (
+          <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mb-2 flex items-center gap-2">
+              <Brain className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">Spaced repetition</span>
+              {review.dueNow > 0 && (
+                <Badge
+                  variant="outline"
+                  className="ml-auto border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                >
+                  <History className="h-3 w-3" />
+                  {review.dueNow} due now
+                </Badge>
+              )}
+            </div>
+            {review.total > 0 ? (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <Stat value={review.total} label="cards scheduled" />
+                  <Stat value={review.learning} label="still learning" />
+                  <Stat value={review.mastered} label="mastered" />
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {review.dueNow > 0
+                    ? "Open the Quiz tab and hit Review to clear today's due cards."
+                    : review.nextDueInDays === -1
+                      ? "No cards scheduled yet."
+                      : `Next card due in ${review.nextDueInDays} day${review.nextDueInDays === 1 ? "" : "s"}. Quiz questions are scheduled with the SM-2 algorithm.`}
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                Answer quiz questions and every question becomes a review card: correct answers
+                come back later, missed ones tomorrow (SM-2).
+              </p>
+            )}
+          </div>
+        )}
 
         {/* stats */}
         <div className="rounded-lg border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
