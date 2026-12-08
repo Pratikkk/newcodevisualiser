@@ -1,9 +1,17 @@
 // ---------------------------------------------------------------------------
-// Share helpers: encode {language, code} into a URL-safe hash fragment so a
-// visualization can be restored from a plain link (no server storage needed).
+// Share helpers: encode the full visualizer state {language, code, playback
+// position, breakpoints} into a URL-safe hash fragment so a visualization can
+// be restored from a plain link (no server storage needed).
 // ---------------------------------------------------------------------------
 
-export interface SharePayload {
+export interface ShareState {
+  /** step index the reader should land on */
+  step?: number;
+  /** breakpoint line numbers to restore */
+  breakpoints?: number[];
+}
+
+export interface SharePayload extends ShareState {
   l?: string;
   c?: string;
 }
@@ -23,8 +31,15 @@ function fromBase64Url(s: string): Uint8Array {
   return bytes;
 }
 
-export function encodeShare(language: string, code: string): string {
-  const json = JSON.stringify({ l: language, c: code } satisfies SharePayload);
+export function encodeShare(language: string, code: string, state?: ShareState): string {
+  const payload: SharePayload = { l: language, c: code };
+  if (state?.step != null && Number.isFinite(state.step) && state.step > 0) {
+    payload.st = Math.floor(state.step);
+  }
+  if (state?.breakpoints && state.breakpoints.length > 0) {
+    payload.bd = state.breakpoints.filter((n) => Number.isFinite(n)).map(Math.floor);
+  }
+  const json = JSON.stringify(payload);
   return toBase64Url(new TextEncoder().encode(json));
 }
 
@@ -40,7 +55,7 @@ export function decodeShare(hash: string): SharePayload | null {
   }
 }
 
-export function buildShareUrl(language: string, code: string): string {
+export function buildShareUrl(language: string, code: string, state?: ShareState): string {
   const base = typeof window === "undefined" ? "" : window.location.origin + window.location.pathname;
-  return `${base}#s=${encodeShare(language, code)}`;
+  return `${base}#s=${encodeShare(language, code, state)}`;
 }

@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { useReducedMotion } from "framer-motion";
-import { Minus, Plus, Scan } from "lucide-react";
+import { Minus, Plus, Scan, ImageDown, FileCode2 } from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
 import { NodeBadge, VisualState } from "@/lib/visual-state";
+import { exportFlowchartImage } from "@/lib/export-image";
+import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 
 interface Geom {
@@ -263,6 +265,8 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
   const containerRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const { toast } = useToast();
   const [zoom, setZoom] = useState(1);
   const [panning, setPanning] = useState(false);
   const reducedMotion = useReducedMotion();
@@ -331,6 +335,30 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
     panStart.current = null;
     setPanning(false);
   };
+
+  // export the flowchart as a PNG / SVG image (theme-aware background)
+  const exportImage = useCallback(
+    (format: "png" | "svg") => {
+      const svg = svgRef.current;
+      if (!svg) return;
+      const background = isDark ? "#18181b" : "#ffffff";
+      const filename = format === "png" ? "flowchart.png" : "flowchart.svg";
+      exportFlowchartImage(svg, format, filename, background)
+        .then(() => {
+          toast({
+            title: format === "png" ? "PNG downloaded" : "SVG downloaded",
+            description: `${filename} captures the flowchart exactly as it looks now.`,
+          });
+        })
+        .catch(() => {
+          toast({
+            title: "Export failed",
+            description: "Your browser blocked the image download. Try a different browser.",
+          });
+        });
+    },
+    [isDark, toast],
+  );
 
   const sectionMap = useMemo(() => {
     const m = new Map<string, { startY: number; label: string; kind: string }>();
@@ -408,6 +436,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
       >
         <div style={{ width: totalWidth * zoom, height: totalHeight * zoom }}>
           <svg
+            ref={svgRef}
             width={totalWidth}
             height={totalHeight}
             className="block cursor-grab"
@@ -483,6 +512,8 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                   ? "url(#arrow-active)"
                   : "url(#arrow)";
           const dash = edge.kind === "loop" || edge.kind === "break" ? "6 4" : undefined;
+          const edgeLabelFill =
+            edge.label === "true" ? (isDark ? "#34d399" : "#059669") : isDark ? "#fb7185" : "#e11d48";
           return (
             <g key={edge.id}>
               <path
@@ -504,7 +535,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                 }`}
               />
               {edge.label && lp && (
-                <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} className={edge.label === "true" ? "fill-emerald-600 dark:fill-emerald-400" : "fill-rose-500 dark:fill-rose-400"}>
+                <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} fill={edgeLabelFill}>
                   {edge.label === "true" ? "T" : "F"}
                 </text>
               )}
@@ -653,6 +684,26 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         role="toolbar"
         aria-label="Flowchart zoom controls"
       >
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+          aria-label="Download flowchart as PNG image"
+          title="Download flowchart as PNG (2x resolution)"
+          onClick={() => exportImage("png")}
+        >
+          <ImageDown className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+          aria-label="Download flowchart as SVG image"
+          title="Download flowchart as SVG (vector, infinitely zoomable)"
+          onClick={() => exportImage("svg")}
+        >
+          <FileCode2 className="h-4 w-4" />
+        </Button>
         <Button
           variant="ghost"
           size="icon"

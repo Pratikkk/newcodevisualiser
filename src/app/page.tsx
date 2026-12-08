@@ -399,6 +399,28 @@ export default function Home() {
     }
   }, [award]);
 
+  // share links can carry playback state (step + breakpoints) that only makes
+  // sense once the restored program has been traced — keep them in refs and
+  // apply below when `steps` first becomes non-empty
+  const pendingStepRef = useRef<number | null>(null);
+  const pendingBreakpointsRef = useRef<number[] | null>(null);
+
+  useEffect(() => {
+    if (steps.length === 0) return;
+    if (pendingBreakpointsRef.current) {
+      const lines = pendingBreakpointsRef.current;
+      pendingBreakpointsRef.current = null;
+      setBreakpoints(
+        new Set(lines.filter((l) => Number.isFinite(l) && steps.some((s) => s.line === l))),
+      );
+    }
+    if (pendingStepRef.current != null) {
+      const target = pendingStepRef.current;
+      pendingStepRef.current = null;
+      setStepIdx(Math.min(Math.max(0, Math.floor(target)), steps.length - 1));
+    }
+  }, [steps]);
+
   // restore a shared link (#s=...) or the locally saved draft on first mount
   useEffect(() => {
     const hash = window.location.hash.slice(1);
@@ -407,12 +429,21 @@ export default function Home() {
       if (payload?.c) {
         const lang =
           typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
+        pendingStepRef.current =
+          typeof payload.st === "number" && Number.isFinite(payload.st) ? payload.st : null;
+        pendingBreakpointsRef.current =
+          Array.isArray(payload.bd) && payload.bd.length > 0
+            ? payload.bd.filter((n) => typeof n === "number")
+            : null;
         setLanguage(lang);
         setCode(payload.c);
         visualize(payload.c, lang);
         toast({
           title: "Shared program loaded",
-          description: "The code from your share link is ready to visualize.",
+          description:
+            pendingStepRef.current != null || pendingBreakpointsRef.current
+              ? "Code, playback position and breakpoints restored from your share link."
+              : "The code from your share link is ready to visualize.",
         });
         setRestored(true);
         return;
@@ -896,12 +927,16 @@ export default function Home() {
   };
 
   const copyShareLink = useCallback(() => {
-    const url = buildShareUrl(language, code);
+    const url = buildShareUrl(language, code, {
+      step: stepIdx,
+      breakpoints: [...breakpoints].sort((a, b) => a - b),
+    });
     const done = () => {
       award([{ type: "share" }]);
       toast({
         title: "Share link copied",
-        description: "Anyone with this link sees your exact code on this visualizer.",
+        description:
+          "Anyone with this link sees your exact code, current step and breakpoints.",
       });
     };
     if (navigator.clipboard?.writeText) {
@@ -916,7 +951,7 @@ export default function Home() {
       window.location.hash = `s=${url.split("#s=")[1]}`;
       done();
     }
-  }, [language, code, toast, award]);
+  }, [language, code, stepIdx, breakpoints, toast, award]);
 
   const exportReport = useCallback(() => {
     if (steps.length === 0) return;
@@ -1315,7 +1350,7 @@ export default function Home() {
                     className="h-8 w-8 text-zinc-500 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300"
                     onClick={copyShareLink}
                     aria-label="Copy share link"
-                    title="Copy a link that reopens this exact program"
+                    title="Copy a link that reopens this exact program, current step and breakpoints"
                   >
                     <Share2 className="h-4 w-4" />
                   </Button>
