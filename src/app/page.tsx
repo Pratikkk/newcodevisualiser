@@ -118,6 +118,9 @@ import {
   Timer,
   LineChart,
   Languages as LanguagesIcon,
+  CircleCheck,
+  FlaskConical,
+  Bot,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import {
@@ -163,13 +166,26 @@ const SHORTCUTS = [
 
 const LANG_HINTS: Record<string, string> = {
   javascript: "Supports let/const, if/else, while/for, functions, arrays, console.log",
-  python: "Simulated by AI: def, for/while, if/elif/else, lists, print, f-strings",
-  cpp: "Simulated by AI: main(), if/else, for/while, arrays, cout, functions",
-  java: "Simulated by AI: classes, main(), if/else, for/while, System.out.println",
-  go: "Simulated by AI: package main, fmt.Println, for loops, := short vars",
-  ruby: "Simulated by AI: def...end, puts, while, each blocks, string interpolation",
+  python: "Real runtime: executed by CPython in a server sandbox — real steps, values & output",
+  cpp: "Hybrid: real g++ compile + run (genuine output), AI-inferred step trace",
+  java: "Hybrid: real OpenJDK run (genuine output), AI-inferred step trace",
+  go: "AI-simulated (no Go runtime on the server): package main, fmt.Println, for loops, :=",
+  ruby: "AI-simulated (no Ruby runtime on the server): def...end, puts, while, each blocks",
   sql: "Runs in a mini in-browser database: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, DROP",
 };
+
+/** How the last visualization for a non-JS/SQL language was produced. */
+type ExecMode = "real" | "hybrid" | "simulated";
+interface ExecInfo {
+  mode: ExecMode;
+  language?: string;
+  runtime?: string;
+  limitations?: string[];
+  diverged?: boolean;
+  stdout?: string;
+  timedOut?: boolean;
+  truncated?: boolean;
+}
 
 // collapsed-pane grid templates, keyed by `${left}${center}${right}` (1 = collapsed)
 const PANE_GRID: Record<string, string> = {
@@ -252,6 +268,7 @@ export default function Home() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState("");
+  const [execInfo, setExecInfo] = useState<ExecInfo | null>(null);
   const isSql = language === "sql";
   const runsLocally = language === "javascript" || isSql;
   const [predictMode, setPredictMode] = useState(false);
@@ -399,6 +416,7 @@ export default function Home() {
     setBreakpoints(new Set());
     setPausedByBreakpoint(false);
     setSqlRun(null);
+    setExecInfo(null);
     try {
       if (lang === "javascript") {
         setResult(compileAndTrace(src));
@@ -419,14 +437,56 @@ export default function Home() {
           });
         }
       } else {
-        const res = await fetch("/api/analyze", {
+        // Python, C++ and Java run for real in a sandboxed server runtime;
+        // languages without a runtime (Go/Ruby here) fall back to AI simulation.
+        const res = await fetch("/api/execute", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ code: src, language: lang }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Analysis failed");
-        setResult(aiTraceToResult(data.trace));
+        if (data.mode === "unavailable") {
+          // AI fallback — the UI clearly labels this as a simulation
+          const aiRes = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: src, language: lang }),
+          });
+          const aiData = await aiRes.json();
+          if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
+          setResult(aiTraceToResult(aiData.trace));
+          setExecInfo({ mode: "simulated", language: lang, limitations: data.limitations });
+        } else if (data.stage === "compile" && data.error) {
+          // the real compiler rejected the program — show its exact message
+          setExecInfo({
+            mode: "real",
+            language: lang,
+            runtime: data.runtime,
+            limitations: [
+              `The real ${lang === "cpp" ? "g++" : "OpenJDK"} compiler rejected this program — the error below is the compiler's own message, not a guess.`,
+            ],
+          });
+          setResult({ parseError: { message: data.error.message, line: data.error.line ?? 0 } });
+        } else {
+          if (!res.ok) throw new Error(data.error || "Execution failed");
+          setExecInfo({
+            mode: data.mode === "hybrid" ? "hybrid" : "real",
+            language: lang,
+            runtime: data.runtime,
+            limitations: data.limitations,
+            diverged: !!data.diverged,
+            stdout: data.stdout ?? "",
+            timedOut: !!data.timedOut,
+            truncated: !!data.truncated,
+          });
+          if (data.trace) {
+            setResult(aiTraceToResult(data.trace));
+          } else {
+            throw new Error(
+              data.aiError || "The runtime executed the program, but no step trace was produced",
+            );
+          }
+        }
       }
       setVizCode(src);
       award([{ type: "visualize", language: lang }]);
@@ -1362,7 +1422,7 @@ export default function Home() {
                 onClick={runVisualize}
                 disabled={analyzing}
                 className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
-                aria-label={runsLocally ? "Visualize code" : "Analyze code with AI"}
+                aria-label={runsLocally ? "Visualize code" : "Run the code"}
               >
                 {analyzing ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1372,10 +1432,12 @@ export default function Home() {
                 {analyzing
                   ? runsLocally
                     ? "Visualizing..."
-                    : "AI is simulating..."
-                  : runsLocally
-                    ? "Visualize"
-                    : "Visualize with AI"}
+                    : language === "python"
+                      ? "Running real runtime..."
+                      : language === "go" || language === "ruby"
+                        ? "AI is simulating..."
+                        : "Compiling & running..."
+                  : "Visualize"}
               </Button>
               <p className="text-center text-xs text-zinc-400 dark:text-zinc-500">{LANG_HINTS[language]}</p>
             </CardContent>
@@ -1477,6 +1539,37 @@ export default function Home() {
                       />
                     )}
                   </button>
+                  {!isSql && execInfo && (
+                    <span
+                      className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold ${
+                        execInfo.mode === "real"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          : execInfo.mode === "hybrid"
+                            ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                            : "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300"
+                      }`}
+                      role="status"
+                      title={
+                        execInfo.mode === "real"
+                          ? "Executed by a real runtime — steps, variables and output are genuine"
+                          : execInfo.mode === "hybrid"
+                            ? "Real compile & run for genuine output; step trace is AI-inferred"
+                            : "AI simulation — no runtime is available for this language"
+                      }
+                    >
+                      {execInfo.mode === "real" ? (
+                        <CircleCheck className="h-3.5 w-3.5" aria-hidden />
+                      ) : execInfo.mode === "hybrid" ? (
+                        <FlaskConical className="h-3.5 w-3.5" aria-hidden />
+                      ) : (
+                        <Bot className="h-3.5 w-3.5" aria-hidden />
+                      )}
+                      {execInfo.mode === "real" ? "Real run" : execInfo.mode === "hybrid" ? "Hybrid run" : "AI sim"}
+                      {execInfo.runtime && (
+                        <span className="hidden font-normal opacity-75 lg:inline">{execInfo.runtime}</span>
+                      )}
+                    </span>
+                  )}
                   <Button
                     variant="ghost"
                     size="icon"
@@ -1666,6 +1759,57 @@ export default function Home() {
               </div>
             </CardHeader>
             <CardContent className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+              {execInfo && !isSql && (
+                <details
+                  className={`shrink-0 rounded-lg border text-xs ${
+                    execInfo.mode === "hybrid"
+                      ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                      : execInfo.mode === "simulated"
+                        ? "border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                  }`}
+                >
+                  <summary className="flex cursor-pointer select-none items-center gap-2 px-3 py-2 font-medium list-none [&::-webkit-details-marker]:hidden">
+                    {execInfo.mode === "real" ? (
+                      <CircleCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    ) : execInfo.mode === "hybrid" ? (
+                      <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    ) : (
+                      <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">
+                      {execInfo.mode === "real"
+                        ? `Real runtime — executed by ${execInfo.runtime ?? "the sandbox"}. What you see actually ran.`
+                        : execInfo.mode === "hybrid"
+                          ? "Hybrid — the program really compiled & ran; steps are AI-inferred and verified against the real output."
+                          : "AI simulation — no runtime is available for this language; the trace may be inaccurate."}
+                      {execInfo.diverged && (
+                        <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          output diverged
+                        </span>
+                      )}
+                      {execInfo.timedOut && (
+                        <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          timed out
+                        </span>
+                      )}
+                      {execInfo.truncated && (
+                        <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                          trace truncated
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 text-[10px] font-normal opacity-60">details</span>
+                  </summary>
+                  <ul className="list-disc space-y-1 px-8 pb-2.5">
+                    {(execInfo.limitations ?? []).map((l, i) => (
+                      <li key={i} className="leading-snug">
+                        {l}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {analyzing ? (
                 <div
                   className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
@@ -1676,7 +1820,11 @@ export default function Home() {
                     <Loader2 className="h-7 w-7 animate-spin" />
                   </div>
                   <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                    Analyzing your {langLabel(language)}…
+                    {language === "python"
+                      ? "Running your Python in the sandboxed CPython runtime…"
+                      : language === "cpp" || language === "java"
+                        ? `Compiling & running your ${langLabel(language)} in the sandbox…`
+                        : `Analyzing your ${langLabel(language)}…`}
                   </p>
                   <div className="w-full max-w-sm space-y-2.5" aria-hidden="true">
                     <div className="h-3 w-3/4 animate-pulse rounded-full bg-zinc-200 dark:bg-zinc-700" />
@@ -1961,10 +2109,10 @@ export default function Home() {
                       size="sm"
                       onClick={runVisualize}
                       className="h-9 bg-emerald-600 text-white hover:bg-emerald-700"
-                      aria-label={runsLocally ? "Visualize code" : "Analyze code with AI"}
+                      aria-label={runsLocally ? "Visualize code" : "Run the code"}
                     >
                       <Sparkles className="mr-2 h-4 w-4" />
-                      {runsLocally ? "Visualize now" : "Visualize with AI"}
+                      {runsLocally ? "Visualize now" : "Visualize"}
                     </Button>
                     {langSamples[0] && (
                       <Button
@@ -2183,6 +2331,16 @@ export default function Home() {
                       </Button>
                     </div>
                   </div>
+                  {execInfo?.mode === "hybrid" && typeof execInfo.stdout === "string" && (
+                    <div className="mb-3 shrink-0 rounded-lg border border-amber-300 bg-amber-50 p-2.5 dark:border-amber-800 dark:bg-amber-950/40">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                        Real program stdout — verified sandbox run{execInfo.diverged ? " (inferred console diverged)" : ""}
+                      </p>
+                      <pre className="fc-scroll mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-amber-900 dark:text-amber-200">
+                        {execInfo.stdout || "(no output)"}
+                      </pre>
+                    </div>
+                  )}
                   <div
                     ref={outputRef}
                     className="min-h-[180px] w-full flex-1 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-[13px] xl:h-full fc-scroll"
@@ -2404,7 +2562,7 @@ export default function Home() {
       <footer className="mt-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
         <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400 dark:text-zinc-500">
           <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
-          <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python, C++ &amp; friends are simulated by AI before visualizing.</span>
+          <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python executes on a real CPython sandbox; C++ &amp; Java really compile &amp; run (output genuine, steps AI-inferred where noted). Go &amp; Ruby are AI-simulated.</span>
         </div>
       </footer>
     </div>

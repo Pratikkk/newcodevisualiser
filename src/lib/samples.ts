@@ -10,11 +10,11 @@ export interface Sample {
 
 export const LANGUAGES: { id: Language; label: string; hint: string }[] = [
   { id: "javascript", label: "JavaScript", hint: "Runs in a real interpreter in your browser" },
-  { id: "python", label: "Python", hint: "AI-simulated step trace" },
-  { id: "cpp", label: "C++", hint: "AI-simulated step trace" },
-  { id: "java", label: "Java", hint: "AI-simulated step trace" },
-  { id: "go", label: "Go", hint: "AI-simulated step trace" },
-  { id: "ruby", label: "Ruby", hint: "AI-simulated step trace" },
+  { id: "python", label: "Python", hint: "Real CPython runtime — genuine steps & output" },
+  { id: "cpp", label: "C++", hint: "Real g++ compile + run, AI-inferred steps" },
+  { id: "java", label: "Java", hint: "Real OpenJDK run, AI-inferred steps" },
+  { id: "go", label: "Go", hint: "AI-simulated (no runtime on the server)" },
+  { id: "ruby", label: "Ruby", hint: "AI-simulated (no runtime on the server)" },
   { id: "sql", label: "SQL", hint: "Runs in a mini in-browser database" },
 ];
 
