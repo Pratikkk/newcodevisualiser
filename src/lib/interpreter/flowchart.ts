@@ -4,7 +4,7 @@
 // (one for the main program, one per function), plus typed edges.
 // ---------------------------------------------------------------------------
 
-import { Expr, Program, Stmt, exprSrc, stmtSrc } from "./parser";
+import { Expr, Program, Stmt, exprSrc, stmtSrc, BindingPattern } from "./parser";
 
 export type NodeKind = "start" | "end" | "process" | "decision" | "io" | "return" | "break" | "continue" | "join";
 
@@ -154,6 +154,10 @@ class Builder {
         return { entry: id, exits: [{ id, kind: "main" }], nextRow: ctx.row + 1 };
       }
 
+      case "Block": {
+        return this.buildSeq(stmt.body, ctx, section, endTargets);
+      }
+
       case "ExprStmt": {
         const isLog = this.isLogCall(stmt.expr);
         const info = this.callInfo(stmt.expr);
@@ -297,6 +301,209 @@ class Builder {
         return { entry: entryNode, exits: [{ id: join, kind: "main" }], nextRow: Math.max(currentRow + 2, bodyEndRow + 1) };
       }
 
+      case "DoWhile": {
+        // same shape as While: decision up front, loop edges back to it
+        const decision = this.addNode("decision", exprSrc(stmt.test), stmt.line, ctx.col, ctx.row, section);
+        const join = this.addNode("join", "", stmt.line, ctx.col, ctx.row + 1, section);
+        this.addEdge(decision, join, "false", "false");
+        this.meta.set(stmt, { entry: decision, decision });
+
+        const loopCtx: LoopCtx = { joinId: join, decisionId: decision };
+        const bodyRes = this.buildSeq(
+          stmt.body,
+          { ...ctx, col: ctx.col + 1, row: ctx.row + 1, loops: [...ctx.loops, loopCtx] },
+          section,
+          endTargets,
+        );
+        if (bodyRes.entry) this.addEdge(decision, bodyRes.entry, "main", "true");
+        for (const ex of bodyRes.exits) {
+          this.addEdge(ex.id, decision, "loop");
+        }
+        return { entry: decision, exits: [{ id: join, kind: "main" }], nextRow: Math.max(ctx.row + 2, bodyRes.nextRow + 1) };
+      }
+
+      case "ForOf":
+      case "ForIn": {
+        const isOf = stmt.kind === "ForOf";
+        const bindingLabel =
+          typeof stmt.pattern === "string" ? stmt.pattern : bindingLabelOf(stmt.pattern);
+        const iterSrc = isOf ? exprSrc(stmt.iterable) : exprSrc(stmt.object);
+        const decision = this.addNode(
+          "decision",
+          `${bindingLabel} ${isOf ? "of" : "in"} ${iterSrc}`,
+          stmt.line,
+          ctx.col,
+          ctx.row,
+          section,
+        );
+        const join = this.addNode("join", "", stmt.line, ctx.col, ctx.row + 1, section);
+        this.addEdge(decision, join, "false", "false");
+        this.meta.set(stmt, { entry: decision, decision });
+
+        const loopCtx: LoopCtx = { joinId: join, decisionId: decision };
+        const bodyRes = this.buildSeq(
+          stmt.body,
+          { ...ctx, col: ctx.col + 1, row: ctx.row + 1, loops: [...ctx.loops, loopCtx] },
+          section,
+          endTargets,
+        );
+        if (bodyRes.entry) this.addEdge(decision, bodyRes.entry, "main", "true");
+        for (const ex of bodyRes.exits) {
+          this.addEdge(ex.id, decision, "loop");
+        }
+        return { entry: decision, exits: [{ id: join, kind: "main" }], nextRow: Math.max(ctx.row + 2, bodyRes.nextRow + 1) };
+      }
+
+      case "Switch": {
+        // chained decisions: each case tests, false-edge goes to next case
+        let currentExits: Exit[] = [];
+        let entryNode: string | undefined;
+        let nextRow = ctx.row;
+        const join = this.addNode("join", "", stmt.line, ctx.col, ctx.row, section);
+        const caseCtx: Ctx = { ...ctx, loops: ctx.loops, row: ctx.row + 1 };
+
+        // pre-create decision nodes so we can chain them in order
+        const decisions: Array<string | null> = stmt.cases.map((c) =>
+          c.test
+            ? this.addNode("decision", exprSrc(c.test), c.body[0]?.line ?? stmt.line, ctx.col, 0, section)
+            : null,
+        );
+
+        stmt.cases.forEach((c, idx) => {
+          const decision = decisions[idx];
+          const nextDecision = decisions.slice(idx + 1).find((d) => d !== null) ?? null;
+          if (decision) {
+            if (!entryNode) entryNode = decision;
+            if (currentExits.length > 0) {
+              for (const ex of currentExits) {
+                this.addEdge(ex.id, decision, ex.kind === "false" ? "false" : "main");
+              }
+            } else if (idx === 0) {
+              // entry — nothing before
+            }
+            const bodyRes = this.buildSeq(c.body, { ...caseCtx, col: ctx.col + 1, row: caseCtx.row }, section, endTargets);
+            caseCtx.row = bodyRes.nextRow;
+            if (bodyRes.entry) this.addEdge(decision, bodyRes.entry, "main", "true");
+            // true path: after body, break edges exit via loop ctx or fall to join
+            const loop = ctx.loops[ctx.loops.length - 1];
+            for (const ex of bodyRes.exits) {
+              if (loop) this.addEdge(ex.id, loop.joinId, ex.kind);
+              else this.addEdge(ex.id, join, ex.kind);
+            }
+            // false edge: to next case decision or join
+            if (nextDecision) this.addEdge(decision, nextDecision, "false", "false");
+            else this.addEdge(decision, join, "false", "false");
+            currentExits = []; // falls through only via explicit edges above
+            nextRow = Math.max(nextRow, bodyRes.nextRow);
+          } else {
+            // default case — body runs when nothing matched
+            const bodyRes = this.buildSeq(c.body, { ...caseCtx, col: ctx.col + 1, row: caseCtx.row }, section, endTargets);
+            caseCtx.row = bodyRes.nextRow;
+            if (currentExits.length > 0) {
+              for (const ex of currentExits) {
+                if (bodyRes.entry) this.addEdge(ex.id, bodyRes.entry, ex.kind === "false" ? "false" : "main");
+              }
+            } else if (entryNode) {
+              // reachable only as fallthrough; interpreter handles semantics
+            } else {
+              entryNode = bodyRes.entry;
+            }
+            for (const ex of bodyRes.exits) {
+              const loop = ctx.loops[ctx.loops.length - 1];
+              if (loop) this.addEdge(ex.id, loop.joinId, ex.kind);
+              else if (join) this.addEdge(ex.id, join, ex.kind);
+            }
+            nextRow = Math.max(nextRow, bodyRes.nextRow);
+            currentExits = [];
+          }
+        });
+
+        // link the switch decision chain start: the discriminant feeds the first case
+        // (handled by currentExits chaining above); if no cases at all, straight to join
+        if (!entryNode) entryNode = join;
+        // fix node rows for decisions (they were created with row 0 placeholders)
+        let dRow = ctx.row;
+        for (const d of decisions) {
+          if (d) {
+            const node = this.nodes.get(d);
+            if (node) node.row = dRow;
+            dRow += 2;
+          }
+        }
+        const joinNode = this.nodes.get(join);
+        if (joinNode) joinNode.row = Math.max(nextRow, ctx.row + 1);
+        return { entry: entryNode, exits: [{ id: join, kind: "main" }], nextRow: Math.max(nextRow + 1, dRow) };
+      }
+
+      case "Try": {
+        const tryId = this.addNode("process", "try", stmt.line, ctx.col, ctx.row, section);
+        this.meta.set(stmt, { entry: tryId });
+        const bodyRes = this.buildSeq(
+          stmt.body,
+          { ...ctx, col: ctx.col + 1, row: ctx.row },
+          section,
+          endTargets,
+        );
+        if (bodyRes.entry) this.addEdge(tryId, bodyRes.entry, "main");
+        let exits = bodyRes.exits;
+        let nextRow = Math.max(ctx.row + 1, bodyRes.nextRow);
+
+        if (stmt.catchBody) {
+          const catchId = this.addNode(
+            "process",
+            `catch${stmt.catchParam ? ` (${stmt.catchParam})` : ""}`,
+            stmt.line,
+            ctx.col,
+            nextRow,
+            section,
+          );
+          const catchRes = this.buildSeq(
+            stmt.catchBody,
+            { ...ctx, col: ctx.col + 1, row: nextRow },
+            section,
+            endTargets,
+          );
+          if (catchRes.entry) this.addEdge(catchId, catchRes.entry, "main");
+          // catch is reached on error; represent as an alternate path edge
+          this.addEdge(tryId, catchId, "false", "false");
+          exits = [...exits, ...catchRes.exits];
+          nextRow = Math.max(nextRow + 1, catchRes.nextRow);
+        }
+
+        if (stmt.finallyBody) {
+          const finId = this.addNode("process", "finally", stmt.line, ctx.col, nextRow, section);
+          const finRes = this.buildSeq(
+            stmt.finallyBody,
+            { ...ctx, col: ctx.col + 1, row: nextRow },
+            section,
+            endTargets,
+          );
+          if (finRes.entry) {
+            this.addEdge(finId, finRes.entry, "main");
+            for (const ex of exits) this.addEdge(ex.id, finRes.entry, "main");
+          }
+          exits = finRes.exits;
+          nextRow = Math.max(nextRow + 1, finRes.nextRow);
+        }
+        return { entry: tryId, exits, nextRow };
+      }
+
+      case "Throw": {
+        const id = this.addNode("return", stmtSrc(stmt), stmt.line, ctx.col, ctx.row, section);
+        this.meta.set(stmt, { entry: id });
+        return { entry: id, exits: [], nextRow: ctx.row + 1 };
+      }
+
+      case "ClassDecl": {
+        const label = `class ${stmt.name}`;
+        const id = this.addNode("process", `define ${label}`, stmt.line, ctx.col, ctx.row, section);
+        this.meta.set(stmt, { entry: id });
+        for (const m of [stmt.ctor, ...stmt.methods].filter(Boolean) as Extract<Stmt, { kind: "FuncDecl" }>[]) {
+          this.fnQueue.push({ stmt: m, section: `fn:${stmt.name}.${m.name}` });
+        }
+        return { entry: id, exits: [{ id, kind: "main" }], nextRow: ctx.row + 1 };
+      }
+
       case "FuncDecl": {
         const label = `${stmt.name}(${stmt.params.join(", ")})`;
         const id = this.addNode("process", `define ${label}`, stmt.line, ctx.col, ctx.row, section);
@@ -389,4 +596,10 @@ export function buildFlowchart(program: Program): { flow: Flowchart; meta: FlowM
   const builder = new Builder();
   const flow = builder.build(program);
   return { flow, meta: builder.meta };
+}
+
+function bindingLabelOf(p: BindingPattern): string {
+  return p.kind === "array"
+    ? `[${p.entries.map((e) => e.name).join(", ")}]`
+    : `{ ${p.entries.map((e) => (e.prop ? `${e.prop}: ${e.name}` : e.name)).join(", ")} }`;
 }

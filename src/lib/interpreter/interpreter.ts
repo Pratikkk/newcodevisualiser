@@ -2,9 +2,13 @@
 // Step-by-step interpreter / tracer for the visualized JavaScript subset.
 // Produces an array of ExecStep records: each shows the active flowchart node,
 // a human-readable description, a snapshot of all variables and any output.
+// Supports objects, classes (with `this`), arrow/function expressions,
+// for-of/for-in, do-while, switch, try/catch/finally, destructuring, spread,
+// template literals, nullish coalescing, optional chaining, and a set of
+// native globals (parseInt, JSON, Object, Array.isArray, ...).
 // ---------------------------------------------------------------------------
 
-import { Expr, FuncDecl, Stmt, exprSrc } from "./parser";
+import { Expr, FuncDecl, Stmt, exprSrc, stmtSrc } from "./parser";
 import { FlowMeta } from "./flowchart";
 
 export interface VarSnapshot {
@@ -57,10 +61,75 @@ class ReturnSignal {
 
 // ----------------------------- values ------------------------------------
 
-type FnValue = { __fn: true; decl: FuncDecl; closure: Env; name: string };
+export type FnValue = {
+  __fn: true;
+  name: string;
+  params: string[];
+  /** Stmt[] = block body; Expr = arrow implicit-return body */
+  body: Stmt[] | Expr;
+  closure: Env;
+  /** flowchart nodes for FuncDecl-backed functions */
+  fnMeta?: { fnStart?: string; fnEnd?: string };
+};
+
+type NativeFn = { __native: true; name: string; fn: (args: unknown[]) => unknown };
+type ClassValue = { __class: true; name: string; ctor?: FuncDecl; methods: FuncDecl[]; closure: Env };
 
 function isFn(v: unknown): v is FnValue {
   return typeof v === "object" && v !== null && "__fn" in (v as Record<string, unknown>);
+}
+
+function isNative(v: unknown): v is NativeFn {
+  return typeof v === "object" && v !== null && "__native" in (v as Record<string, unknown>);
+}
+
+function isClass(v: unknown): v is ClassValue {
+  return typeof v === "object" && v !== null && "__class" in (v as Record<string, unknown>);
+}
+
+/** A plain JS record (object literal / class instance / error object). */
+function isRecord(v: unknown): boolean {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    !isFn(v) &&
+    !isNative(v) &&
+    !isClass(v)
+  );
+}
+
+/** JS String() semantics — strings stay raw (no quotes). */
+export function jsToString(v: unknown, depth = 0): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number") {
+    if (Number.isNaN(v)) return "NaN";
+    if (!Number.isFinite(v)) return v > 0 ? "Infinity" : "-Infinity";
+    return String(Math.round(v * 1e10) / 1e10);
+  }
+  if (typeof v === "boolean") return String(v);
+  if (v === null) return "null";
+  if (v === undefined) return "undefined";
+  if (isFn(v) || isNative(v)) return `fn ${(v as FnValue).name}()`;
+  if (Array.isArray(v)) {
+    if (depth > 1) return "[...]";
+    return v.map((x) => jsToString(x, depth + 1)).join(",");
+  }
+  if (isRecord(v)) {
+    const err = v as Record<string, unknown>;
+    if (err.__error) return `Error: ${jsToString(err.message)}`;
+    return formatValue(v, depth);
+  }
+  return String(v);
+}
+
+/** Strip internal bookkeeping keys (__error, __className, ...) for display */
+function displayKeys(rec: Record<string, unknown>): string[] {
+  return Object.keys(rec).filter((k) => {
+    if (k.startsWith("__")) return false;
+    const val = rec[k];
+    return !isFn(val) && !isNative(val);
+  });
 }
 
 export function formatValue(v: unknown, depth = 0): string {
@@ -77,11 +146,23 @@ export function formatValue(v: unknown, depth = 0): string {
   if (v === null) return "null";
   if (v === undefined) return "undefined";
   if (isFn(v)) return `fn ${v.name}()`;
+  if (isNative(v)) return `fn ${v.name}()`;
+  if (isClass(v)) return `class ${v.name}`;
   if (Array.isArray(v)) {
     if (depth > 1) return "[...]";
     const items = v.slice(0, 6).map((x) => formatValue(x, depth + 1));
     if (v.length > 6) items.push(`...(${v.length - 6} more)`);
     return `[${items.join(", ")}]`;
+  }
+  if (isRecord(v)) {
+    const rec = v as Record<string, unknown>;
+    if (rec.__error) return `Error(${formatValue(rec.message)})`;
+    if (depth > 1) return "{...}";
+    const keys = displayKeys(rec);
+    if (keys.length === 0) return "{}";
+    const shown = keys.slice(0, 5).map((k) => `${k}: ${formatValue(rec[k], depth + 1)}`);
+    if (keys.length > 5) shown.push(`...(${keys.length - 5} more)`);
+    return `{ ${shown.join(", ")} }`;
   }
   return String(v);
 }
@@ -152,12 +233,6 @@ class Tracer {
   }
 
   push(nodeId: string, desc: string, line: number, output?: string, error?: string, decisionValue?: boolean) {
-    if (this.steps.length >= MAX_STEPS) {
-      throw new RuntimeErrorX(
-        "This program generates too many steps to visualize (limit 4000). Try smaller loops or input values.",
-        line,
-      );
-    }
     const vars: VarSnapshot[] = [];
     // collect scopes from innermost up to global, then render global first
     const scopes: Env[] = [];
@@ -168,12 +243,24 @@ class Tracer {
     }
     scopes.reverse();
     for (const sc of scopes) {
+      if (sc.label === "builtins") continue; // natives never appear in snapshots
       for (const [name, entry] of sc.vars) {
-        if (isFn(entry.value)) continue;
+        if (isFn(entry.value) || isNative(entry.value) || isClass(entry.value)) continue;
         vars.push({ name, value: formatValue(entry.value), scope: sc.label });
       }
     }
+    if (this.steps.length >= MAX_STEPS) {
+      throw new RuntimeErrorX(
+        "This program generates too many steps to visualize (limit 4000). Try smaller loops or input values.",
+        line,
+      );
+    }
     this.steps.push({ nodeId, desc, line, vars, output, error, stack: [...this.stack], decisionValue });
+  }
+
+  /** capture output without a flowchart step (e.g. log inside arrow internals) */
+  pushOutputOnly(text: string) {
+    this.out.push(text);
   }
 }
 
@@ -198,6 +285,17 @@ const MATH_FNS: Record<string, (...args: number[]) => number> = {
   random: () => Math.random(),
 };
 
+const ARRAY_CALLBACK_METHODS = new Set([
+  "forEach",
+  "map",
+  "filter",
+  "reduce",
+  "find",
+  "findIndex",
+  "some",
+  "every",
+]);
+
 class Interpreter {
   tracer!: Tracer;
   meta: FlowMeta;
@@ -205,6 +303,8 @@ class Interpreter {
   nodeHint = "";
   calls: CallNode[] = [];
   private openCallIds: number[] = [];
+  /** node id used for steps created inside arrow/fn-expr bodies (no meta) */
+  private inlineNode = "";
 
   constructor(meta: FlowMeta) {
     this.meta = meta;
@@ -215,7 +315,9 @@ class Interpreter {
   }
 
   run(program: { body: Stmt[] }): TraceResult {
-    const global = new Env("global", null);
+    const builtins = new Env("builtins", null);
+    this.declareBuiltins(builtins);
+    const global = new Env("global", builtins);
     this.tracer = new Tracer(global);
     this.tracer.curEnv = global;
     let error: string | undefined;
@@ -250,6 +352,24 @@ class Interpreter {
     return { steps: this.tracer.steps, error, errorLine, calls: this.calls };
   }
 
+  private declareBuiltins(env: Env) {
+    const native = (name: string, fn: (args: unknown[]) => unknown) =>
+      env.declare(name, { __native: true, name, fn } as NativeFn, true);
+    native("parseInt", (a) => parseInt(jsToString(a[0]), 10));
+    native("parseFloat", (a) => parseFloat(jsToString(a[0])));
+    native("isNaN", (a) => Number.isNaN(a[0]) || (typeof a[0] !== "number" && isNaN(Number(a[0]))));
+    native("isFinite", (a) => Number.isFinite(typeof a[0] === "number" ? a[0] : Number(a[0])));
+    native("Number", (a) => (a.length === 0 ? 0 : typeof a[0] === "number" ? a[0] : Number(jsToString(a[0]))));
+    native("String", (a) => (a.length === 0 ? "" : jsToString(a[0])));
+    native("Boolean", (a) => Boolean(a[0]));
+    // the `Error` pseudo-class for `throw new Error("msg")`
+    env.declare(
+      "Error",
+      { __class: true, name: "Error", methods: [], closure: env } as ClassValue,
+      true,
+    );
+  }
+
   execSeq(stmts: Stmt[], env: Env) {
     for (const s of stmts) {
       this.execStmt(s, env);
@@ -260,6 +380,7 @@ class Interpreter {
     const meta = this.m(stmt);
     const prevHint = this.nodeHint;
     const prevEnv = this.tracer.curEnv;
+    const prevInline = this.inlineNode;
     this.nodeHint = meta ? (meta.decision ?? meta.entry) : prevHint;
     this.tracer.curEnv = env;
     try {
@@ -267,15 +388,39 @@ class Interpreter {
     } finally {
       this.nodeHint = prevHint;
       this.tracer.curEnv = prevEnv;
+      this.inlineNode = prevInline;
     }
+  }
+
+  /** Resolve the node id for a tracer step inside a statement. */
+  private nodeIdFor(stmtMeta: ReturnType<Interpreter["m"]>): string {
+    if (stmtMeta) return stmtMeta.decision ?? stmtMeta.entry;
+    return this.inlineNode || this.nodeHint || "";
   }
 
   private execStmtInner(stmt: Stmt, env: Env, meta: ReturnType<Interpreter["m"]>) {
     switch (stmt.kind) {
       case "VarDecl": {
-        const value = stmt.init ? this.evalExpr(stmt.init, env) : undefined;
-        env.declare(stmt.name, value, stmt.decl === "const");
-        this.tracer.push(meta!.entry, `${stmt.decl} ${stmt.name} = ${formatValue(value)}`, stmt.line);
+        const rendered: string[] = [];
+        for (const d of stmt.decls) {
+          const value = d.init ? this.evalExpr(d.init, env) : undefined;
+          if (d.pattern) {
+            rendered.push(`${patternSrcLabel(d.pattern)} = ${formatValue(value)}`);
+            this.bindPattern(d.pattern, value, env, stmt.decl === "const", stmt.line);
+          } else if (d.name) {
+            env.declare(d.name, value, stmt.decl === "const");
+            rendered.push(`${d.name} = ${formatValue(value)}`);
+          }
+        }
+        const nodeId = this.nodeIdFor(meta);
+        if (nodeId) {
+          this.tracer.push(nodeId, `${stmt.decl} ${rendered.join(", ")}`, stmt.line);
+        }
+        return;
+      }
+
+      case "Block": {
+        this.execSeq(stmt.body, env);
         return;
       }
 
@@ -285,8 +430,10 @@ class Interpreter {
         // console.log statement
         if (expr.kind === "Call" && expr.callee.kind === "Member" && !expr.callee.computed && expr.callee.obj.kind === "Ident" && expr.callee.obj.name === "console" && expr.callee.prop === "log") {
           const args = expr.args.map((a) => this.evalExpr(a, env));
-          const text = args.map((a) => formatValue(a)).join(" ");
-          this.tracer.push(meta!.entry, `print ${text}`, stmt.line, text);
+          const text = args.map((a) => jsToString(a)).join(" ");
+          const nodeId = this.nodeIdFor(meta);
+          if (nodeId) this.tracer.push(nodeId, `print ${text}`, stmt.line, text);
+          else this.tracer.pushOutputOnly(text);
           return;
         }
 
@@ -297,20 +444,25 @@ class Interpreter {
               ? `${exprSrc(expr.target)} = ${formatValue(value)}`
               : `${exprSrc(expr)} → ${formatValue(value)}`;
           this.performAssign(expr, value, env);
-          this.tracer.push(meta!.entry, desc, stmt.line);
+          const nodeId = this.nodeIdFor(meta);
+          if (nodeId) this.tracer.push(nodeId, desc, stmt.line);
           return;
         }
 
         const value = this.evalExpr(expr, env);
-        const desc = meta!.isCall ? `${exprSrc(expr)} → ${formatValue(value)}` : `${exprSrc(expr)} → ${formatValue(value)}`;
-        this.tracer.push(meta!.entry, desc, stmt.line);
+        const desc = `${exprSrc(expr)} → ${formatValue(value)}`;
+        const nodeId = this.nodeIdFor(meta);
+        if (nodeId) this.tracer.push(nodeId, desc, stmt.line);
         return;
       }
 
       case "If": {
         const test = this.evalExpr(stmt.test, env);
         const truthy = Boolean(test);
-        this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(truthy)}`, stmt.line, undefined, undefined, truthy);
+        const nodeId = this.nodeIdFor(meta);
+        if (nodeId) {
+          this.tracer.push(nodeId, `${exprSrc(stmt.test)} → ${formatValue(truthy)}`, stmt.line, undefined, undefined, truthy);
+        }
         if (truthy) {
           this.execSeq(stmt.cons, env);
         } else if (stmt.alt) {
@@ -322,7 +474,10 @@ class Interpreter {
       case "While": {
         while (true) {
           const test = stmt.test ? this.evalExpr(stmt.test, env) : true;
-          this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
+          const nodeId = this.nodeIdFor(meta);
+          if (nodeId) {
+            this.tracer.push(nodeId, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
+          }
           if (!test) break;
           try {
             this.execSeq(stmt.body, env);
@@ -335,11 +490,36 @@ class Interpreter {
         return;
       }
 
+      case "DoWhile": {
+        while (true) {
+          try {
+            this.execSeq(stmt.body, env);
+          } catch (e) {
+            if (e instanceof BreakSignal) break;
+            if (e instanceof ContinueSignal) {
+              // fall through to the test
+            } else {
+              throw e;
+            }
+          }
+          const test = this.evalExpr(stmt.test, env);
+          const nodeId = this.nodeIdFor(meta);
+          if (nodeId) {
+            this.tracer.push(nodeId, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
+          }
+          if (!test) break;
+        }
+        return;
+      }
+
       case "For": {
         if (stmt.init) this.execStmt(stmt.init, env);
         while (true) {
           const test = stmt.test ? this.evalExpr(stmt.test, env) : true;
-          this.tracer.push(meta!.decision!, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
+          const nodeId = this.nodeIdFor(meta);
+          if (nodeId) {
+            this.tracer.push(nodeId, `${exprSrc(stmt.test)} → ${formatValue(Boolean(test))}`, stmt.line, undefined, undefined, Boolean(test));
+          }
           if (!test) break;
           try {
             this.execSeq(stmt.body, env);
@@ -353,33 +533,217 @@ class Interpreter {
           }
           if (stmt.update) {
             const v = this.evalExpr(stmt.update, env);
-            this.tracer.push(meta!.update!, `${exprSrc(stmt.update)} → ${formatValue(v)}`, stmt.line);
+            const updNode = meta?.update;
+            if (updNode) this.tracer.push(updNode, `${exprSrc(stmt.update)} → ${formatValue(v)}`, stmt.line);
           }
         }
         return;
       }
 
+      case "ForOf": {
+        const iterable = this.evalExpr(stmt.iterable, env);
+        const items = Array.isArray(iterable)
+          ? iterable
+          : typeof iterable === "string"
+            ? iterable.split("")
+            : [];
+        const decisionNode = meta?.decision ?? "";
+        const bindingLabel = typeof stmt.pattern === "string" ? stmt.pattern : patternSrcLabel(stmt.pattern);
+        for (const item of items) {
+          if (decisionNode) {
+            this.tracer.push(
+              decisionNode,
+              `${bindingLabel} = ${formatValue(item)}`,
+              stmt.line,
+              undefined,
+              undefined,
+              true,
+            );
+          }
+          this.bindForOfPattern(stmt.pattern, item, env, stmt.line);
+          try {
+            this.execSeq(stmt.body, env);
+          } catch (e) {
+            if (e instanceof BreakSignal) break;
+            if (e instanceof ContinueSignal) continue;
+            throw e;
+          }
+        }
+        if (decisionNode) {
+          this.tracer.push(decisionNode, "no more items", stmt.line, undefined, undefined, false);
+        }
+        return;
+      }
+
+      case "ForIn": {
+        const objVal = this.evalExpr(stmt.object, env);
+        let keys: string[];
+        if (isRecord(objVal)) keys = Object.keys(objVal as Record<string, unknown>);
+        else if (Array.isArray(objVal)) keys = objVal.map((_, i) => String(i));
+        else if (typeof objVal === "string") keys = objVal.split("").map((_, i) => String(i));
+        else keys = [];
+        const decisionNode = meta?.decision ?? "";
+        for (const key of keys) {
+          if (decisionNode) {
+            this.tracer.push(decisionNode, `key ${key}`, stmt.line, undefined, undefined, true);
+          }
+          this.bindForOfPattern(stmt.pattern, key, env, stmt.line);
+          try {
+            this.execSeq(stmt.body, env);
+          } catch (e) {
+            if (e instanceof BreakSignal) break;
+            if (e instanceof ContinueSignal) continue;
+            throw e;
+          }
+        }
+        if (decisionNode) {
+          this.tracer.push(decisionNode, "no more keys", stmt.line, undefined, undefined, false);
+        }
+        return;
+      }
+
+      case "Switch": {
+        const disc = this.evalExpr(stmt.discriminant, env);
+        const cases = stmt.cases;
+        let startIdx = -1;
+        for (let i = 0; i < cases.length; i++) {
+          const c = cases[i];
+          if (c.test && this.evalExpr(c.test, env) === disc) {
+            startIdx = i;
+            break;
+          }
+        }
+        if (startIdx < 0) startIdx = cases.findIndex((c) => !c.test);
+        if (startIdx < 0) return;
+        const flat = cases.slice(startIdx).flatMap((c) => c.body);
+        try {
+          this.execSeq(flat, env);
+        } catch (e) {
+          if (e instanceof BreakSignal) return;
+          throw e;
+        }
+        return;
+      }
+
+      case "Try": {
+        try {
+          try {
+            this.execSeq(stmt.body, env);
+          } catch (e) {
+            if (e instanceof RuntimeErrorX && stmt.catchBody) {
+              const errVal: Record<string, unknown> = { message: e.message, __error: true };
+              const nodeId = this.nodeIdFor(meta);
+              if (nodeId) {
+                this.tracer.push(nodeId, `caught Error: ${e.message}`, stmt.line);
+              }
+              if (stmt.catchParam) {
+                env.declare(stmt.catchParam, errVal, false);
+              }
+              this.execSeq(stmt.catchBody, env);
+            } else {
+              throw e;
+            }
+          }
+        } finally {
+          if (stmt.finallyBody) {
+            this.execSeq(stmt.finallyBody, env);
+          }
+        }
+        return;
+      }
+
+      case "Throw": {
+        const value = this.evalExpr(stmt.expr, env);
+        const message = isRecord(value) ? jsToString((value as Record<string, unknown>).message ?? value) : jsToString(value);
+        throw new RuntimeErrorX(message, stmt.line);
+      }
+
       case "Break": {
-        this.tracer.push(meta!.entry, "break out of loop", stmt.line);
+        const nodeId = this.nodeIdFor(meta);
+        if (nodeId) this.tracer.push(nodeId, "break out of loop", stmt.line);
         throw new BreakSignal();
       }
 
       case "Continue": {
-        this.tracer.push(meta!.entry, "continue to next iteration", stmt.line);
+        const nodeId = this.nodeIdFor(meta);
+        if (nodeId) this.tracer.push(nodeId, "continue to next iteration", stmt.line);
         throw new ContinueSignal();
       }
 
       case "Return": {
         const value = stmt.value ? this.evalExpr(stmt.value, env) : undefined;
-        this.tracer.push(meta!.entry, `return ${formatValue(value)}`, stmt.line);
+        const nodeId = this.nodeIdFor(meta);
+        if (nodeId) this.tracer.push(nodeId, `return ${formatValue(value)}`, stmt.line);
         throw new ReturnSignal(value);
       }
 
       case "FuncDecl": {
-        env.declare(stmt.name, { __fn: true, decl: stmt, closure: env, name: stmt.name }, false);
+        const fm = this.meta.get(stmt);
+        env.declare(
+          stmt.name,
+          {
+            __fn: true,
+            name: stmt.name,
+            params: stmt.params,
+            body: stmt.body,
+            closure: env,
+            fnMeta: fm ? { fnStart: fm.fnStart, fnEnd: fm.fnEnd } : undefined,
+          } as FnValue,
+          false,
+        );
         // no visible step: declaration is set up silently
         return;
       }
+
+      case "ClassDecl": {
+        env.declare(
+          stmt.name,
+          { __class: true, name: stmt.name, ctor: stmt.ctor, methods: stmt.methods, closure: env } as ClassValue,
+          false,
+        );
+        return;
+      }
+    }
+  }
+
+  /** Bind a for-of / for-in loop variable for this iteration. */
+  private bindForOfPattern(
+    pattern: string | import("./parser").BindingPattern,
+    value: unknown,
+    env: Env,
+    line: number,
+  ) {
+    if (typeof pattern === "string") {
+      if (env.vars.has(pattern)) env.assign(pattern, value);
+      else env.declare(pattern, value, false);
+      return;
+    }
+    this.bindPattern(pattern, value, env, false, line);
+  }
+
+  /** Bind a destructuring pattern's names in env. */
+  private bindPattern(
+    pattern: import("./parser").BindingPattern,
+    value: unknown,
+    env: Env,
+    isConst: boolean,
+    line: number,
+  ) {
+    if (pattern.kind === "array") {
+      if (!Array.isArray(value)) {
+        throw new RuntimeErrorX(`Cannot destructure ${formatValue(value)} — not an array`, line);
+      }
+      pattern.entries.forEach((entry, idx) => {
+        env.declare(entry.name, value[idx], isConst);
+      });
+      return;
+    }
+    if (!isRecord(value)) {
+      throw new RuntimeErrorX(`Cannot destructure ${formatValue(value)} — not an object`, line);
+    }
+    const rec = value as Record<string, unknown>;
+    for (const entry of pattern.entries) {
+      env.declare(entry.name, rec[entry.prop ?? entry.name], isConst);
     }
   }
 
@@ -387,6 +751,16 @@ class Interpreter {
     if (expr.target.kind === "Ident") {
       if (expr.op === "=") {
         env.assign(expr.target.name, value);
+        return;
+      }
+      if (expr.op === "&&=") {
+        const cur = env.lookup(expr.target.name).value;
+        if (cur) env.assign(expr.target.name, value);
+        return;
+      }
+      if (expr.op === "||=") {
+        const cur = env.lookup(expr.target.name).value;
+        if (!cur) env.assign(expr.target.name, value);
         return;
       }
       const binOp = expr.op.slice(0, -1); // "+=" -> "+"
@@ -398,18 +772,56 @@ class Interpreter {
     if (expr.target.kind === "Member" && expr.target.computed) {
       const obj = this.evalExpr(expr.target.obj, env);
       const index = this.evalExpr(expr.target.index!, env);
-      if (!Array.isArray(obj)) throw new RuntimeErrorX("Cannot index a non-array value", expr.line);
-      if (typeof index !== "number" || index < 0 || !Number.isInteger(index)) {
-        throw new RuntimeErrorX("Array index must be a non-negative integer", expr.line);
-      }
-      if (expr.op === "=") {
-        obj[index] = value;
+      if (Array.isArray(obj)) {
+        if (typeof index !== "number" || index < 0 || !Number.isInteger(index)) {
+          throw new RuntimeErrorX("Array index must be a non-negative integer", expr.line);
+        }
+        if (expr.op === "=") {
+          obj[index] = value;
+          return;
+        }
+        const binOp = expr.op.slice(0, -1);
+        const result = this.applyBinary(binOp, obj[index], value, expr.line);
+        obj[index] = result;
         return;
       }
-      const binOp = expr.op.slice(0, -1);
-      const result = this.applyBinary(binOp, obj[index], value, expr.line);
-      obj[index] = result;
-      return;
+      if (isRecord(obj)) {
+        const key = jsToString(index);
+        const rec = obj as Record<string, unknown>;
+        if (expr.op === "=") {
+          rec[key] = value;
+          return;
+        }
+        const binOp = expr.op.slice(0, -1);
+        rec[key] = this.applyBinary(binOp, rec[key], value, expr.line);
+        return;
+      }
+      throw new RuntimeErrorX("Cannot index a non-array value", expr.line);
+    }
+    if (expr.target.kind === "Member" && !expr.target.computed) {
+      const obj = this.evalExpr(expr.target.obj, env);
+      if (isRecord(obj)) {
+        const rec = obj as Record<string, unknown>;
+        if (expr.op === "=") {
+          rec[expr.target.prop] = value;
+          return;
+        }
+        if (expr.op === "&&=") {
+          if (rec[expr.target.prop]) rec[expr.target.prop] = value;
+          return;
+        }
+        if (expr.op === "||=") {
+          if (!rec[expr.target.prop]) rec[expr.target.prop] = value;
+          return;
+        }
+        const binOp = expr.op.slice(0, -1);
+        rec[expr.target.prop] = this.applyBinary(binOp, rec[expr.target.prop], value, expr.line);
+        return;
+      }
+      throw new RuntimeErrorX(
+        `Cannot set property '.${expr.target.prop}' on ${formatValue(obj)}`,
+        expr.line,
+      );
     }
     throw new RuntimeErrorX("Invalid assignment target", expr.line);
   }
@@ -417,7 +829,12 @@ class Interpreter {
   applyBinary(op: string, left: unknown, right: unknown, line: number): unknown {
     switch (op) {
       case "+": {
-        if (typeof left === "string" || typeof right === "string") return formatValue(left).replace(/"/g, "") + formatValue(right).replace(/"/g, "");
+        if (typeof left === "string" || typeof right === "string") {
+          return jsToString(left) + jsToString(right);
+        }
+        if (Array.isArray(left) || Array.isArray(right)) {
+          return jsToString(left) + jsToString(right);
+        }
         this.assertNum(left, line, "+");
         this.assertNum(right, line, "+");
         return (left as number) + (right as number);
@@ -432,8 +849,8 @@ class Interpreter {
         return (left as number) * (right as number);
       case "/":
         this.assertNum(left, line, "/");
-        this.assertNum(right, line, "/");
         if ((right as number) === 0) throw new RuntimeErrorX("Division by zero", line);
+        this.assertNum(right, line, "/");
         return (left as number) / (right as number);
       case "%":
         this.assertNum(left, line, "%");
@@ -472,7 +889,17 @@ class Interpreter {
         return fn.value;
       }
 
+      case "This":
+        return env.lookup("this").value;
+
       case "Unary": {
+        if (e.op === "typeof") {
+          const v = this.evalExpr(e.arg, env);
+          if (v === undefined) return "undefined";
+          if (v === null) return "object";
+          if (Array.isArray(v)) return "object";
+          return typeof v;
+        }
         const v = this.evalExpr(e.arg, env);
         if (e.op === "!") return !v;
         this.assertNum(v, e.line, e.op);
@@ -494,6 +921,18 @@ class Interpreter {
           case ">":
           case "<=":
           case ">=": {
+            if (typeof l === "string" && typeof r === "string") {
+              switch (e.op) {
+                case "<":
+                  return l < r;
+                case ">":
+                  return l > r;
+                case "<=":
+                  return l <= r;
+                default:
+                  return l >= r;
+              }
+            }
             this.assertNum(l, e.line, e.op);
             this.assertNum(r, e.line, e.op);
             switch (e.op) {
@@ -524,14 +963,51 @@ class Interpreter {
         if (e.op === "&&") {
           return l ? this.evalExpr(e.right, env) : l;
         }
+        if (e.op === "??") {
+          return l !== null && l !== undefined ? l : this.evalExpr(e.right, env);
+        }
         return l ? l : this.evalExpr(e.right, env);
       }
 
       case "Ternary":
         return this.evalExpr(e.test, env) ? this.evalExpr(e.cons, env) : this.evalExpr(e.alt, env);
 
-      case "ArrayLit":
-        return e.items.map((it) => this.evalExpr(it, env));
+      case "ArrayLit": {
+        const out: unknown[] = [];
+        for (const item of e.items) {
+          if (item.kind === "Spread") {
+            const spread = this.evalExpr(item.arg, env);
+            if (Array.isArray(spread)) out.push(...spread);
+            else if (typeof spread === "string") out.push(...spread.split(""));
+            else if (isRecord(spread)) out.push(...Object.values(spread as Record<string, unknown>));
+            else throw new RuntimeErrorX(`${formatValue(spread)} is not iterable`, item.line);
+          } else {
+            out.push(this.evalExpr(item, env));
+          }
+        }
+        return out;
+      }
+
+      case "ObjectLit": {
+        const rec: Record<string, unknown> = {};
+        for (const prop of e.props) {
+          const key = prop.computed ? jsToString(this.evalExpr(prop.computed, env)) : prop.key;
+          rec[key] = this.evalExpr(prop.value, env);
+        }
+        return rec;
+      }
+
+      case "Template": {
+        let out = "";
+        for (const part of e.parts) {
+          out += typeof part === "string" ? part : jsToString(this.evalExpr(part, env));
+        }
+        return out;
+      }
+
+      case "Spread":
+        // spread outside arrays/calls evaluates to the value itself
+        return this.evalExpr(e.arg, env);
 
       case "Update": {
         if (e.target.kind === "Ident") {
@@ -551,6 +1027,17 @@ class Interpreter {
           obj[index as number] = next;
           return e.prefix ? next : cur;
         }
+        if (e.target.kind === "Member" && !e.target.computed) {
+          const obj = this.evalExpr(e.target.obj, env);
+          if (isRecord(obj)) {
+            const rec = obj as Record<string, unknown>;
+            const cur = rec[e.target.prop];
+            this.assertNum(cur, e.line, e.op);
+            const next = e.op === "++" ? cur + 1 : cur - 1;
+            rec[e.target.prop] = next;
+            return e.prefix ? next : cur;
+          }
+        }
         throw new RuntimeErrorX("Invalid target for update", e.line);
       }
 
@@ -561,33 +1048,104 @@ class Interpreter {
       }
 
       case "Member": {
-        const obj = this.evalExpr(e.obj, env);
-        if (e.computed) {
-          const index = this.evalExpr(e.index!, env);
-          if (Array.isArray(obj)) {
-            if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
-              throw new RuntimeErrorX("Array index must be a non-negative integer", e.line);
-            }
-            return obj[index];
-          }
-          if (typeof obj === "string") {
-            if (typeof index !== "number") throw new RuntimeErrorX("String index must be a number", e.line);
-            return obj[index];
-          }
-          throw new RuntimeErrorX(`${formatValue(obj)} cannot be indexed`, e.line);
-        }
-        // properties
-        if (e.prop === "length") {
-          if (Array.isArray(obj)) return obj.length;
-          if (typeof obj === "string") return obj.length;
-          throw new RuntimeErrorX(`${formatValue(obj)} has no length`, e.line);
-        }
-        throw new RuntimeErrorX(`Unknown property '.${e.prop}' on ${formatValue(obj)}`, e.line);
+        return this.evalMember(e, env);
       }
+
+      case "ArrowFn": {
+        return {
+          __fn: true,
+          name: e.name ?? "arrow",
+          params: e.params,
+          body: e.body,
+          closure: env,
+        } as FnValue;
+      }
+
+      case "FnExpr": {
+        return {
+          __fn: true,
+          name: e.name ?? "anonymous",
+          params: e.params,
+          body: e.body,
+          closure: env,
+        } as FnValue;
+      }
+
+      case "New":
+        return this.evalNew(e, env);
 
       case "Call":
         return this.evalCall(e, env);
     }
+  }
+
+  private evalMember(e: Extract<Expr, { kind: "Member" }>, env: Env): unknown {
+    const obj = this.evalExpr(e.obj, env);
+    if ((obj === null || obj === undefined) && e.optional) return undefined;
+    if (e.computed) {
+      const index = this.evalExpr(e.index!, env);
+      if (Array.isArray(obj)) {
+        if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
+          throw new RuntimeErrorX("Array index must be a non-negative integer", e.line);
+        }
+        return obj[index];
+      }
+      if (typeof obj === "string") {
+        if (typeof index !== "number") throw new RuntimeErrorX("String index must be a number", e.line);
+        return obj[index];
+      }
+      if (isRecord(obj)) {
+        return (obj as Record<string, unknown>)[jsToString(index)];
+      }
+      throw new RuntimeErrorX(`${formatValue(obj)} cannot be indexed`, e.line);
+    }
+    // non-computed property access
+    if (e.prop === "length") {
+      if (Array.isArray(obj)) return obj.length;
+      if (typeof obj === "string") return obj.length;
+      throw new RuntimeErrorX(`${formatValue(obj)} has no length`, e.line);
+    }
+    if (isRecord(obj)) {
+      const rec = obj as Record<string, unknown>;
+      if (rec.__error && e.prop === "message") return rec.message;
+      const val = rec[e.prop];
+      return val === undefined ? undefined : val;
+    }
+    throw new RuntimeErrorX(`Unknown property '.${e.prop}' on ${formatValue(obj)}`, e.line);
+  }
+
+  private evalNew(e: Extract<Expr, { kind: "New" }>, env: Env): unknown {
+    let classVal: unknown;
+    if (e.callee.kind === "Ident") {
+      classVal = env.lookup(e.callee.name).value;
+    } else if (e.callee.kind === "Member" && !e.callee.computed && e.callee.obj.kind === "Ident") {
+      const obj = env.lookup(e.callee.obj.name).value;
+      if (isRecord(obj)) classVal = (obj as Record<string, unknown>)[e.callee.prop];
+    }
+    if (isClass(classVal)) {
+      const val = classVal;
+      const args = e.args.map((a) => this.evalExpr(a, env));
+      if (val.name === "Error") {
+        return { message: args.length > 0 ? jsToString(args[0]) : "", __error: true };
+      }
+      const instance: Record<string, unknown> = { __className: val.name };
+      // copy methods onto the instance (data-last lookup wins)
+      for (const method of val.methods) {
+        instance[method.name] = { __fn: true, name: `${val.name}.${method.name}`, params: method.params, body: method.body, closure: val.closure } as FnValue;
+      }
+      if (val.ctor) {
+        const ctorFn: FnValue = {
+          __fn: true,
+          name: `${val.name}.constructor`,
+          params: val.ctor.params,
+          body: val.ctor.body,
+          closure: val.closure,
+        };
+        this.callFunction(ctorFn, args, e.line, "", instance);
+      }
+      return instance;
+    }
+    throw new RuntimeErrorX("Unsupported constructor call", e.line);
   }
 
   evalCall(e: Extract<Expr, { kind: "Call" }>, env: Env): unknown {
@@ -607,22 +1165,145 @@ class Interpreter {
         return fn(...args);
       }
 
-      const obj = this.evalExpr(callee.obj, env);
-
-      // console.log nested in an expression
-      if (callee.obj.kind === "Ident" && callee.obj.name === "console") {
-        if (callee.prop === "log") {
+      // global namespaces
+      if (callee.obj.kind === "Ident") {
+        const ns = callee.obj.name;
+        if (ns === "JSON") {
           const args = e.args.map((a) => this.evalExpr(a, env));
-          const text = args.map((a) => formatValue(a)).join(" ");
-          this.tracer.out.push(text);
-          return undefined;
+          if (callee.prop === "stringify") {
+            const clean = (v: unknown): unknown => {
+              if (Array.isArray(v)) return v.map(clean);
+              if (isRecord(v)) {
+                const rec: Record<string, unknown> = {};
+                for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+                  if (!isFn(val) && !isNative(val) && !k.startsWith("__")) rec[k] = clean(val);
+                }
+                return rec;
+              }
+              return v;
+            };
+            return JSON.stringify(clean(args[0]));
+          }
+          if (callee.prop === "parse") {
+            return JSON.parse(jsToString(args[0]));
+          }
+          throw new RuntimeErrorX(`JSON.${callee.prop} is not supported`, e.line);
         }
-        throw new RuntimeErrorX(`console.${callee.prop} is not supported`, e.line);
+        if (ns === "Object") {
+          const args = e.args.map((a) => this.evalExpr(a, env));
+          const target = args[0];
+          if (callee.prop === "keys") {
+            if (Array.isArray(target)) return target.map((_, i) => String(i));
+            if (isRecord(target)) return Object.keys(target as Record<string, unknown>).filter((k) => !k.startsWith("__"));
+            throw new RuntimeErrorX("Object.keys requires an object", e.line);
+          }
+          if (callee.prop === "values") {
+            if (isRecord(target)) {
+              return Object.entries(target as Record<string, unknown>)
+                .filter(([k, v]) => !k.startsWith("__") && !isFn(v) && !isNative(v))
+                .map(([, v]) => v);
+            }
+            throw new RuntimeErrorX("Object.values requires an object", e.line);
+          }
+          if (callee.prop === "entries") {
+            if (isRecord(target)) {
+              return Object.entries(target as Record<string, unknown>)
+                .filter(([k, v]) => !k.startsWith("__") && !isFn(v) && !isNative(v))
+                .map(([k, v]) => [k, v]);
+            }
+            throw new RuntimeErrorX("Object.entries requires an object", e.line);
+          }
+          if (callee.prop === "assign") {
+            if (isRecord(args[0]) && isRecord(args[1])) {
+              Object.assign(args[0] as Record<string, unknown>, args[1] as Record<string, unknown>);
+              return args[0];
+            }
+          }
+          throw new RuntimeErrorX(`Object.${callee.prop} is not supported`, e.line);
+        }
+        if (ns === "Array" && callee.prop === "isArray") {
+          return Array.isArray(this.evalExpr(e.args[0], env));
+        }
+        if (ns === "console") {
+          if (callee.prop === "log") {
+            const args = e.args.map((a) => this.evalExpr(a, env));
+            const text = args.map((a) => jsToString(a)).join(" ");
+            this.tracer.out.push(text);
+            return undefined;
+          }
+          throw new RuntimeErrorX(`console.${callee.prop} is not supported`, e.line);
+        }
+      }
+
+      const obj = this.evalExpr(callee.obj, env);
+      const callArgs = () => {
+        const args: unknown[] = [];
+        for (const a of e.args) {
+          if (a.kind === "Spread") {
+            const spread = this.evalExpr(a.arg, env);
+            if (Array.isArray(spread)) args.push(...spread);
+            else throw new RuntimeErrorX("Spread argument must be an array", a.line);
+          } else {
+            args.push(this.evalExpr(a, env));
+          }
+        }
+        return args;
+      };
+
+      // records: data props + methods (with `this` bound)
+      if (isRecord(obj)) {
+        const rec = obj as Record<string, unknown>;
+        const method = rec[callee.prop];
+        const args = callArgs();
+        if (isFn(method)) {
+          return this.callFunction(method, args, e.line, this.ownerIndex.get(e) ?? this.nodeHint, obj);
+        }
+        if (isNative(method)) {
+          return method.fn(args);
+        }
+        throw new RuntimeErrorX(`${formatValue(obj)} has no method '.${callee.prop}()'`, e.line);
       }
 
       // array methods
       if (Array.isArray(obj)) {
-        const args = e.args.map((a) => this.evalExpr(a, env));
+        const args = callArgs();
+        // callback-style methods
+        if (ARRAY_CALLBACK_METHODS.has(callee.prop)) {
+          const cb = args[0];
+          if (!isFn(cb) && !isNative(cb)) {
+            throw new RuntimeErrorX(`.${callee.prop}() requires a function argument`, e.line);
+          }
+          const callCb = (item: unknown, idx: number) => {
+            if (isFn(cb)) return this.callFunction(cb, [item, idx, obj], e.line, "");
+            return (cb as NativeFn).fn([item, idx, obj]);
+          };
+          switch (callee.prop) {
+            case "forEach":
+              obj.forEach((item, idx) => callCb(item, idx));
+              return undefined;
+            case "map":
+              return obj.map((item, idx) => callCb(item, idx));
+            case "filter":
+              return obj.filter((item, idx) => Boolean(callCb(item, idx)));
+            case "reduce": {
+              let acc = args.length > 1 ? args[1] : obj[0];
+              const startIdx = args.length > 1 ? 0 : 1;
+              for (let i = startIdx; i < obj.length; i++) {
+                if (isFn(cb)) acc = this.callFunction(cb, [acc, obj[i], i], e.line, "");
+                else acc = (cb as NativeFn).fn([acc, obj[i], i]);
+              }
+              return acc;
+            }
+            case "find":
+              return obj.find((item, idx) => Boolean(callCb(item, idx)));
+            case "findIndex":
+              return obj.findIndex((item, idx) => Boolean(callCb(item, idx)));
+            case "some":
+              return obj.some((item, idx) => Boolean(callCb(item, idx)));
+            case "every":
+              return obj.every((item, idx) => Boolean(callCb(item, idx)));
+          }
+        }
         switch (callee.prop) {
           case "push":
             obj.push(...args);
@@ -634,7 +1315,7 @@ class Interpreter {
           case "includes":
             return obj.some((x) => x === args[0]);
           case "join":
-            return obj.map((x) => formatValue(x).replace(/^"|"$/g, "")).join(typeof args[0] === "string" ? args[0] : ",");
+            return obj.map((x) => jsToString(x)).join(typeof args[0] === "string" ? args[0] : ",");
           case "reverse": {
             const copy = [...obj].reverse();
             obj.length = 0;
@@ -651,7 +1332,19 @@ class Interpreter {
             const end = typeof args[1] === "number" ? args[1] : obj.length;
             return obj.slice(start, end);
           }
+          case "concat":
+            return obj.concat(...args.map((a) => (Array.isArray(a) ? a : [a])));
           case "sort": {
+            if (isFn(args[0])) {
+              const cmp = args[0];
+              const copy = [...obj].sort((a, b) => {
+                const r = this.callFunction(cmp, [a, b], e.line, "");
+                return typeof r === "number" ? r : 0;
+              });
+              obj.length = 0;
+              obj.push(...copy);
+              return obj;
+            }
             const copy = [...obj].sort((a, b) => {
               if (typeof a === "number" && typeof b === "number") return a - b;
               return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
@@ -667,20 +1360,50 @@ class Interpreter {
 
       // string methods
       if (typeof obj === "string") {
-        const args = e.args.map((a) => this.evalExpr(a, env));
+        const args = callArgs();
         switch (callee.prop) {
           case "toUpperCase":
             return obj.toUpperCase();
           case "toLowerCase":
             return obj.toLowerCase();
           case "includes":
-            return obj.includes(String(args[0]));
+            return obj.includes(jsToString(args[0]));
           case "indexOf":
-            return obj.indexOf(String(args[0]));
+            return obj.indexOf(jsToString(args[0]));
           case "charAt":
             return obj.charAt(args[0] as number);
+          case "charCodeAt":
+            return obj.charCodeAt(args[0] as number);
           case "repeat":
             return obj.repeat(args[0] as number);
+          case "split":
+            return args.length > 0 ? obj.split(jsToString(args[0])) : [obj];
+          case "trim":
+            return obj.trim();
+          case "startsWith":
+            return obj.startsWith(jsToString(args[0]));
+          case "endsWith":
+            return obj.endsWith(jsToString(args[0]));
+          case "replace":
+            return obj.replace(jsToString(args[0]), jsToString(args[1]));
+          case "replaceAll":
+            return obj.replaceAll(jsToString(args[0]), jsToString(args[1]));
+          case "slice": {
+            const start = typeof args[0] === "number" ? args[0] : 0;
+            const end = typeof args[1] === "number" ? args[1] : obj.length;
+            return obj.slice(start, end);
+          }
+          case "substring": {
+            const start = typeof args[0] === "number" ? args[0] : 0;
+            const end = typeof args[1] === "number" ? args[1] : obj.length;
+            return obj.substring(start, end);
+          }
+          case "concat":
+            return obj.concat(...args.map((a) => jsToString(a)));
+          case "padStart":
+            return obj.padStart(args[0] as number, args.length > 1 ? jsToString(args[1]) : " ");
+          case "padEnd":
+            return obj.padEnd(args[0] as number, args.length > 1 ? jsToString(args[1]) : " ");
           default:
             throw new RuntimeErrorX(`String method '.${callee.prop}()' is not supported`, e.line);
         }
@@ -692,33 +1415,60 @@ class Interpreter {
     // plain function call
     if (callee.kind === "Ident") {
       const fnVal = env.lookup(callee.name).value;
-      if (!isFn(fnVal)) {
-        throw new RuntimeErrorX(`'${callee.name}' is not a function`, e.line);
+      if (isFn(fnVal)) {
+        const args = e.args.map((a) => this.evalExpr(a, env));
+        return this.callFunction(fnVal, args, e.line, this.ownerIndex.get(e) ?? this.nodeHint);
       }
+      if (isNative(fnVal)) {
+        const args = e.args.map((a) => this.evalExpr(a, env));
+        return fnVal.fn(args);
+      }
+      throw new RuntimeErrorX(`'${callee.name}' is not a function`, e.line);
+    }
+
+    // calling an expression: fn = arrow stored in var, obj.method via computed, etc.
+    if (callee.kind === "Member" && callee.computed) {
+      const obj = this.evalExpr(callee.obj, env);
+      const index = this.evalExpr(callee.index!, env);
+      const key = jsToString(index);
+      if (isRecord(obj)) {
+        const method = (obj as Record<string, unknown>)[key];
+        if (isFn(method)) {
+          const args = e.args.map((a) => this.evalExpr(a, env));
+          return this.callFunction(method, args, e.line, this.ownerIndex.get(e) ?? this.nodeHint, obj);
+        }
+      }
+      throw new RuntimeErrorX(`${formatValue(obj)} has no method '[${key}]()'`, e.line);
+    }
+
+    const fnVal = this.evalExpr(callee, env);
+    if (isFn(fnVal)) {
       const args = e.args.map((a) => this.evalExpr(a, env));
       return this.callFunction(fnVal, args, e.line, this.ownerIndex.get(e) ?? this.nodeHint);
     }
-
     throw new RuntimeErrorX("Unsupported call expression", e.line);
   }
 
   // statement-level call exprs registered here so evalCall can find their flow node
   private ownerIndex = new Map<Expr, string>();
 
-  callFunction(fn: FnValue, args: unknown[], line: number, callNodeId: string): unknown {
+  callFunction(fn: FnValue, args: unknown[], line: number, callNodeId: string, thisVal?: unknown): unknown {
     if (this.depth >= MAX_CALL_DEPTH) {
       throw new RuntimeErrorX("Maximum call depth exceeded (possible infinite recursion)", line);
     }
-    const { decl, closure, name } = fn;
+    const { body, closure, name } = fn;
     const paramList = args.map((a) => formatValue(a)).join(", ");
     if (callNodeId) {
       this.tracer.push(callNodeId, `call ${name}(${paramList})`, line);
     }
 
     const local = new Env(`fn ${name}()`, closure);
-    decl.params.forEach((p, i) => {
+    fn.params.forEach((p, i) => {
       local.declare(p, i < args.length ? args[i] : undefined, false);
     });
+    if (thisVal !== undefined) {
+      local.declare("this", thisVal, false);
+    }
     const prevEnv = this.tracer.curEnv;
     this.tracer.curEnv = local;
 
@@ -737,15 +1487,25 @@ class Interpreter {
     this.tracer.stack.push({ fn: name, args: paramList });
 
     this.depth++;
-    const fnMeta = this.meta.get(decl);
+    const isStmtBody = Array.isArray(body);
+    const fnMeta = fn.fnMeta;
+    const prevInline = this.inlineNode;
     try {
+      // arrow / fn-expr bodies have no flowchart meta: route their steps to the call node
+      if (!isStmtBody || !fnMeta) {
+        this.inlineNode = callNodeId || this.inlineNode;
+      }
       if (fnMeta?.fnStart) {
-        this.tracer.push(fnMeta.fnStart, `enter ${name}(${paramList})`, decl.line);
+        this.tracer.push(fnMeta.fnStart, `enter ${name}(${paramList})`, line);
         callNode.enterStep = this.tracer.steps.length - 1;
       }
       let result: unknown = undefined;
       try {
-        this.execSeq(decl.body, local);
+        if (isStmtBody) {
+          this.execSeq(body as Stmt[], local);
+        } else {
+          result = this.evalExpr(body as Expr, local);
+        }
       } catch (err) {
         if (err instanceof ReturnSignal) {
           result = err.value;
@@ -754,7 +1514,7 @@ class Interpreter {
         }
       }
       if (fnMeta?.fnEnd) {
-        this.tracer.push(fnMeta.fnEnd, `exit ${name} → ${formatValue(result)}`, decl.line);
+        this.tracer.push(fnMeta.fnEnd, `exit ${name} → ${formatValue(result)}`, line);
         callNode.ret = formatValue(result);
         callNode.exitStep = this.tracer.steps.length - 1;
       }
@@ -764,8 +1524,17 @@ class Interpreter {
       this.tracer.stack.pop();
       this.openCallIds.pop();
       this.tracer.curEnv = prevEnv;
+      this.inlineNode = prevInline;
     }
   }
+
+}
+
+function patternSrcLabel(p?: import("./parser").BindingPattern): string {
+  if (!p) return "";
+  return p.kind === "array"
+    ? `[${p.entries.map((e) => e.name).join(", ")}]`
+    : `{ ${p.entries.map((e) => (e.prop ? `${e.prop}: ${e.name}` : e.name)).join(", ")} }`;
 }
 
 // Patch: allow ExprStmt-level calls to know their flow node when pushing call steps.
@@ -787,10 +1556,25 @@ export function traceProgram(program: { body: Stmt[] }, meta: FlowMeta): TraceRe
         if (s.alt) register(s.alt);
       } else if (s.kind === "While") {
         register(s.body);
+      } else if (s.kind === "DoWhile") {
+        register(s.body);
       } else if (s.kind === "For") {
         register(s.body);
+      } else if (s.kind === "ForOf" || s.kind === "ForIn") {
+        register(s.body);
+      } else if (s.kind === "Block") {
+        register(s.body);
+      } else if (s.kind === "Switch") {
+        for (const c of s.cases) register(c.body);
+      } else if (s.kind === "Try") {
+        register(s.body);
+        if (s.catchBody) register(s.catchBody);
+        if (s.finallyBody) register(s.finallyBody);
       } else if (s.kind === "FuncDecl") {
         register(s.body);
+      } else if (s.kind === "ClassDecl") {
+        if (s.ctor) register(s.ctor.body);
+        for (const m of s.methods) register(m.body);
       }
     }
   };

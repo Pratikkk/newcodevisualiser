@@ -43,7 +43,9 @@ function stmtsIncludeCall(stmts: Stmt[], fnName: string): number {
         count += exprIncludeCall(s.expr, fnName);
         break;
       case "VarDecl":
-        if (s.init) count += exprIncludeCall(s.init, fnName);
+        for (const d of s.decls) {
+          if (d.init) count += exprIncludeCall(d.init, fnName);
+        }
         break;
       case "Return":
         if (s.value) count += exprIncludeCall(s.value, fnName);
@@ -100,12 +102,25 @@ function maxLoopDepthOf(stmts: Stmt[]): number {
   let max = 0;
   const visit = (body: Stmt[], depth: number) => {
     for (const s of body) {
-      if (s.kind === "While" || s.kind === "For") {
+      if (s.kind === "While" || s.kind === "For" || s.kind === "DoWhile" || s.kind === "ForOf" || s.kind === "ForIn") {
         max = Math.max(max, depth + 1);
         visit(s.body, depth + 1);
       } else if (s.kind === "If") {
         visit(s.cons, depth);
         if (s.alt) visit(s.alt, depth);
+      } else if (s.kind === "Block") {
+        visit(s.body, depth);
+      } else if (s.kind === "Switch") {
+        for (const c of s.cases) visit(c.body, depth);
+      } else if (s.kind === "Try") {
+        visit(s.body, depth);
+        if (s.catchBody) visit(s.catchBody, depth);
+        if (s.finallyBody) visit(s.finallyBody, depth);
+      } else if (s.kind === "FuncDecl") {
+        visit(s.body, depth);
+      } else if (s.kind === "ClassDecl") {
+        if (s.ctor) visit(s.ctor.body, depth);
+        for (const m of s.methods) visit(m.body, depth);
       }
     }
   };

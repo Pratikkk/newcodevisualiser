@@ -268,10 +268,11 @@ const EMPTY_REVIEW = { total: 0, dueNow: 0, mastered: 0, learning: 0, nextDueInD
 
 export default function Home() {
   const [language, setLanguage] = useState<string>("javascript");
-  const [code, setCode] = useState<string>(SAMPLES[0].code);
-  const [result, setResult] = useState<CompileResult | null>(() => compileAndTrace(SAMPLES[0].code));
+  // start with the user's own code (empty editor); examples are one click away
+  const [code, setCode] = useState<string>("");
+  const [result, setResult] = useState<CompileResult | null>(null);
   const [sqlRun, setSqlRun] = useState<SqlRunResult | null>(null);
-  const [vizCode, setVizCode] = useState<string>(SAMPLES[0].code);
+  const [vizCode, setVizCode] = useState<string>("");
   const [stepIdx, setStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speedMs, setSpeedMs] = useState(420);
@@ -1516,7 +1517,9 @@ export default function Home() {
                   placeholder={
                     language === "sql"
                       ? "CREATE TABLE users (…);\nINSERT INTO users VALUES (…);\nSELECT … FROM users;"
-                      : undefined
+                      : language === "python"
+                        ? "# Paste or write your own code here, then hit Visualize\nprint(\"hello\")"
+                        : "// Paste or write your own code here, then hit Visualize\nconsole.log(\"hello\");"
                   }
                   activeLine={activeLine}
                   errorLine={parseErrorLine}
