@@ -44,7 +44,7 @@ EDGE RULES:
 STEPS RULES:
 - Simulate execution in order. Each step references a node and describes what happens: e.g. "sum = sum + 2 -> 5" or "i < 3 -> true".
 - "vars" lists ONLY the variables whose value CHANGED at this step (a variable that was just assigned or modified). Numbers as plain digits, strings quoted, arrays like [5, 1, 4], booleans true/false. scope is "global" or the function name. On the first step inside a function body, include its parameters. To remove a variable whose scope has ended, include it with value "__del__". If nothing changed, use [].
-- "output" (string) appears ONLY on the step that prints, containing exactly the printed line.
+- "output" (string) appears ONLY on the step that prints, containing exactly the printed line. One print statement = exactly one output string on one step. Multi-argument printers (fmt.Println("steps:", steps), System.out.println("a = " + a), cout << "a: " << a) produce a single line like "steps: 8" with the exact separators and spacing that language emits — never split one printed line across steps.
 - Include one step per statement execution, including each condition check of every loop iteration.
 - HARD LIMIT: max 60 steps. If the program needs more, stop at 60, and append one final step at the END node whose desc starts with "(trace truncated at 60 steps; program continues)".
 - Output the JSON compactly, with no extra whitespace.

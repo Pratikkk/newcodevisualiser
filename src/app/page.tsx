@@ -4,6 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { compileAndTrace, CompileResult } from "@/lib/interpreter";
 import { sqlToCompileResult, SqlRunResult } from "@/lib/sql-engine";
 import { aiTraceToResult } from "@/lib/ai-trace";
+import { buildTraceFromRealRun, RawTraceDoc } from "@/lib/trace-graph";
+import {
+  runPythonWasm,
+  WasmUnavailableError as PythonWasmUnavailableError,
+} from "@/lib/runtime/pyodide-runner";
+import {
+  runRubyWasm,
+  WasmUnavailableError as RubyWasmUnavailableError,
+} from "@/lib/runtime/ruby-wasm-runner";
 import { SAMPLES, LANGUAGES } from "@/lib/samples";
 import { detectLanguage, confidenceLabel } from "@/lib/detect-language";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
@@ -166,11 +175,11 @@ const SHORTCUTS = [
 
 const LANG_HINTS: Record<string, string> = {
   javascript: "Supports let/const, if/else, while/for, functions, arrays, console.log",
-  python: "Real runtime: executed by CPython in a server sandbox — real steps, values & output",
+  python: "Real runtime: executed by CPython (WebAssembly) in your browser — real steps, values & output",
   cpp: "Hybrid: real g++ compile + run (genuine output), AI-inferred step trace",
   java: "Hybrid: real OpenJDK run (genuine output), AI-inferred step trace",
-  go: "AI-simulated (no Go runtime on the server): package main, fmt.Println, for loops, :=",
-  ruby: "AI-simulated (no Ruby runtime on the server): def...end, puts, while, each blocks",
+  go: "Hybrid: real Go compile + run (genuine output), AI-inferred step trace",
+  ruby: "Real runtime: executed by the Ruby VM (WebAssembly) in your browser — real steps, values & output",
   sql: "Runs in a mini in-browser database: CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, DROP",
 };
 
@@ -267,6 +276,8 @@ export default function Home() {
   const [speedMs, setSpeedMs] = useState(420);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  // status line while a WebAssembly runtime is downloading/starting
+  const [wasmStatus, setWasmStatus] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState("");
   const [execInfo, setExecInfo] = useState<ExecInfo | null>(null);
   const isSql = language === "sql";
@@ -405,8 +416,91 @@ export default function Home() {
   const flow = result?.flow;
   const currentStep = steps.length > 0 ? steps[Math.min(stepIdx, steps.length - 1)] : null;
 
+  /** Render a RawTraceDoc captured by a real (WASM or server) run. */
+  const applyRealTrace = useCallback((doc: RawTraceDoc, src: string, lang: string) => {
+    setResult(aiTraceToResult(buildTraceFromRealRun(doc, src)));
+    const isPy = lang === "python";
+    setExecInfo({
+      mode: "real",
+      language: lang,
+      runtime: doc.version,
+      limitations: [
+        isPy
+          ? "Steps, variable values and console output come from a real CPython (Pyodide) run inside your browser via WebAssembly."
+          : "Steps, variable values and console output come from a real Ruby VM (ruby.wasm) run inside your browser via WebAssembly.",
+        "The flowchart is reconstructed from the observed run: only paths actually executed appear, and true/false branch labels follow the first/second observed successor.",
+        ...(isPy
+          ? ["Traces are capped at 450 events; stdin is not connected, so input() raises EOFError."]
+          : [
+              "Execution runs synchronously in the page: a truly endless loop stops at the 450-event trace cap instead of hanging forever.",
+              "stdin is not connected (gets returns nil) and the Ruby standard library is not bundled.",
+            ]),
+      ],
+      stdout: doc.outputs.map((o) => o.text).join(""),
+      truncated: doc.truncated,
+    });
+  }, []);
+
+  /** C++ / Java / Go: real compile + run in the sandboxed server runtime
+   * (step traces are AI-inferred there and verified against real output);
+   * the same endpoint doubles as the Python fallback if Pyodide cannot load. */
+  const runServerSandbox = useCallback(
+    async (src: string, lang: string) => {
+      const res = await fetch("/api/execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: src, language: lang }),
+      });
+      const data = await res.json();
+      if (data.mode === "unavailable") {
+        // AI fallback — the UI clearly labels this as a simulation
+        const aiRes = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: src, language: lang }),
+        });
+        const aiData = await aiRes.json();
+        if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
+        setResult(aiTraceToResult(aiData.trace));
+        setExecInfo({ mode: "simulated", language: lang, limitations: data.limitations });
+      } else if (data.stage === "compile" && data.error) {
+        // the real compiler rejected the program — show its exact message
+        setExecInfo({
+          mode: "real",
+          language: lang,
+          runtime: data.runtime,
+          limitations: [
+            `The real ${lang === "cpp" ? "g++" : lang === "go" ? "Go" : "OpenJDK"} compiler rejected this program — the error below is the compiler's own message, not a guess.`,
+          ],
+        });
+        setResult({ parseError: { message: data.error.message, line: data.error.line ?? 0 } });
+      } else {
+        if (!res.ok) throw new Error(data.error || "Execution failed");
+        setExecInfo({
+          mode: data.mode === "hybrid" ? "hybrid" : "real",
+          language: lang,
+          runtime: data.runtime,
+          limitations: data.limitations,
+          diverged: !!data.diverged,
+          stdout: data.stdout ?? "",
+          timedOut: !!data.timedOut,
+          truncated: !!data.truncated,
+        });
+        if (data.trace) {
+          setResult(aiTraceToResult(data.trace));
+        } else {
+          throw new Error(
+            data.aiError || "The runtime executed the program, but no step trace was produced",
+          );
+        }
+      }
+    },
+    [],
+  );
+
   const visualize = useCallback(async (src: string, lang: string) => {
     setAnalyzing(true);
+    setWasmStatus(null);
     setAnalyzeError("");
     setStepIdx(0);
     setPlaying(false);
@@ -436,57 +530,61 @@ export default function Home() {
             return next;
           });
         }
-      } else {
-        // Python, C++ and Java run for real in a sandboxed server runtime;
-        // languages without a runtime (Go/Ruby here) fall back to AI simulation.
-        const res = await fetch("/api/execute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: src, language: lang }),
-        });
-        const data = await res.json();
-        if (data.mode === "unavailable") {
-          // AI fallback — the UI clearly labels this as a simulation
-          const aiRes = await fetch("/api/analyze", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code: src, language: lang }),
-          });
-          const aiData = await aiRes.json();
-          if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
-          setResult(aiTraceToResult(aiData.trace));
-          setExecInfo({ mode: "simulated", language: lang, limitations: data.limitations });
-        } else if (data.stage === "compile" && data.error) {
-          // the real compiler rejected the program — show its exact message
-          setExecInfo({
-            mode: "real",
-            language: lang,
-            runtime: data.runtime,
-            limitations: [
-              `The real ${lang === "cpp" ? "g++" : "OpenJDK"} compiler rejected this program — the error below is the compiler's own message, not a guess.`,
-            ],
-          });
-          setResult({ parseError: { message: data.error.message, line: data.error.line ?? 0 } });
+      } else if (lang === "python") {
+        // Primary path: real CPython compiled to WebAssembly, running in the
+        // user's browser via Pyodide with sys.settrace instrumentation.
+        let doc: RawTraceDoc | null = null;
+        try {
+          setWasmStatus("Loading the Python WebAssembly runtime (Pyodide) — a one-time ~10 MB download…");
+          doc = await runPythonWasm(src);
+        } catch (e) {
+          if (!(e instanceof PythonWasmUnavailableError)) throw e;
+          console.warn("Python WASM unavailable:", e.message);
+          doc = null;
+        }
+        if (doc) {
+          applyRealTrace(doc, src, lang);
         } else {
-          if (!res.ok) throw new Error(data.error || "Execution failed");
-          setExecInfo({
-            mode: data.mode === "hybrid" ? "hybrid" : "real",
-            language: lang,
-            runtime: data.runtime,
-            limitations: data.limitations,
-            diverged: !!data.diverged,
-            stdout: data.stdout ?? "",
-            timedOut: !!data.timedOut,
-            truncated: !!data.truncated,
-          });
-          if (data.trace) {
-            setResult(aiTraceToResult(data.trace));
+          // Pyodide could not load (CDN blocked?) — the server sandbox runs
+          // the very same real tracer natively
+          setWasmStatus("WebAssembly runtime unavailable — falling back to the server sandbox…");
+          await runServerSandbox(src, lang);
+        }
+      } else if (lang === "ruby") {
+        // Real Ruby VM compiled to WebAssembly (ruby.wasm), traced with
+        // TracePoint — no AI involved anywhere on this path.
+        try {
+          setWasmStatus("Loading the Ruby WebAssembly runtime (ruby.wasm) — a one-time ~11 MB download…");
+          const doc = await runRubyWasm(src);
+          applyRealTrace(doc, src, lang);
+        } catch (e) {
+          if (e instanceof RubyWasmUnavailableError) {
+            console.warn("Ruby WASM unavailable:", e.message);
+            // no runtime anywhere (WASM blocked, server has no Ruby either):
+            // AI simulation, clearly labeled as such
+            const aiRes = await fetch("/api/analyze", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: src, language: lang }),
+            });
+            const aiData = await aiRes.json();
+            if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
+            setResult(aiTraceToResult(aiData.trace));
+            setExecInfo({
+              mode: "simulated",
+              language: lang,
+              limitations: [
+                "The ruby.wasm WebAssembly runtime could not be loaded, and no Ruby runtime is installed on the server.",
+                "The trace below is AI-simulated and may deviate from exact Ruby semantics — treat values and branch behavior as approximations.",
+              ],
+            });
           } else {
-            throw new Error(
-              data.aiError || "The runtime executed the program, but no step trace was produced",
-            );
+            throw e;
           }
         }
+      } else {
+        // C++ / Java / Go: real compile + run in the sandboxed server runtime
+        await runServerSandbox(src, lang);
       }
       setVizCode(src);
       award([{ type: "visualize", language: lang }]);
@@ -494,8 +592,9 @@ export default function Home() {
       setAnalyzeError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setAnalyzing(false);
+      setWasmStatus(null);
     }
-  }, [award]);
+  }, [award, applyRealTrace, runServerSandbox]);
 
   // share links can carry playback state (step + breakpoints) that only makes
   // sense once the restored program has been traced — keep them in refs and
@@ -1820,11 +1919,12 @@ export default function Home() {
                     <Loader2 className="h-7 w-7 animate-spin" />
                   </div>
                   <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                    {language === "python"
-                      ? "Running your Python in the sandboxed CPython runtime…"
-                      : language === "cpp" || language === "java"
-                        ? `Compiling & running your ${langLabel(language)} in the sandbox…`
-                        : `Analyzing your ${langLabel(language)}…`}
+                    {wasmStatus ??
+                      (language === "python"
+                        ? "Running your Python on CPython (WebAssembly)…"
+                        : language === "cpp" || language === "java" || language === "go"
+                          ? `Compiling & running your ${langLabel(language)} in the sandbox…`
+                          : `Analyzing your ${langLabel(language)}…`)}
                   </p>
                   <div className="w-full max-w-sm space-y-2.5" aria-hidden="true">
                     <div className="h-3 w-3/4 animate-pulse rounded-full bg-zinc-200 dark:bg-zinc-700" />
@@ -2562,7 +2662,7 @@ export default function Home() {
       <footer className="mt-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
         <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400 dark:text-zinc-500">
           <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
-          <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python executes on a real CPython sandbox; C++ &amp; Java really compile &amp; run (output genuine, steps AI-inferred where noted). Go &amp; Ruby are AI-simulated.</span>
+          <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python &amp; Ruby execute on real WebAssembly runtimes in your browser; C++, Java &amp; Go really compile &amp; run on the server (output genuine, steps AI-inferred where noted).</span>
         </div>
       </footer>
     </div>

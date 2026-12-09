@@ -9,8 +9,12 @@
 //            real output (divergence check).
 //   java   : REAL run (OpenJDK single-file source mode) for genuine output;
 //            AI-inferred steps, verified the same way.
-//   go/ruby: no runtime in this environment → mode "unavailable" so the
-//            client can fall back to pure AI simulation and label it as such.
+//   go     : REAL compile (Go toolchain) + run for genuine output; AI-inferred
+//            steps, verified the same way. No step instrumentation exists for
+//            Go, so AI is used only where a runtime cannot provide a trace.
+//   ruby   : no server runtime (the browser runs Ruby itself via ruby.wasm,
+//            a real WebAssembly interpreter — see ruby-wasm-runner.ts) → mode
+//            "unavailable" so the client falls back appropriately.
 //
 // Sandboxing: each run gets a fresh temp dir, a stripped environment, CPU /
 // virtual-memory / file-size ulimits and hard wall-clock timeouts.
@@ -75,6 +79,7 @@ async function sandbox(
   script: string,
   timeoutMs: number,
   ulimit: string,
+  extraEnv?: NodeJS.ProcessEnv,
 ): Promise<RunResult> {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -83,6 +88,7 @@ async function sandbox(
     LANG: "C.UTF-8",
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONUNBUFFERED: "1",
+    ...extraEnv,
   };
   const inner = ulimit ? `ulimit ${ulimit}; exec ${script}` : script;
   return runCmd("timeout", ["--signal=TERM", `${Math.ceil(timeoutMs / 1000) - 1}s`, "bash", "-c", inner], {
@@ -107,6 +113,8 @@ interface AiStepLite {
 async function versionOf(cmd: string, args: string[]): Promise<string | null> {
   try {
     const r = await runCmd(cmd, args, { cwd: os.tmpdir(), timeoutMs: 8000 });
+    if (r.code !== 0) return null; // spawn errors / missing binaries must not
+    // leak their stderr in as a fake "version" string
     const line = (r.stdout || r.stderr).split("\n")[0]?.trim();
     return line || null;
   } catch {
@@ -114,16 +122,40 @@ async function versionOf(cmd: string, args: string[]): Promise<string | null> {
   }
 }
 
-let runtimesCache: Promise<Record<string, string | null>> | null = null;
-function detectRuntimes() {
+interface Runtimes {
+  python: string | null;
+  cpp: string | null;
+  java: string | null;
+  go: string | null;
+  goBin: string; // absolute path when only the fallback location has Go
+  ruby: string | null;
+}
+
+const GO_FALLBACK_BIN = "/home/z/toolchains/go/bin/go";
+
+let runtimesCache: Promise<Runtimes> | null = null;
+function detectRuntimes(): Promise<Runtimes> {
   if (!runtimesCache) {
     runtimesCache = Promise.all([
       versionOf("python3", ["--version"]),
       versionOf("g++", ["-dumpfullversion", "-dumpversion"]),
       versionOf("java", ["--version"]),
-      versionOf("go", ["version"]),
       versionOf("ruby", ["--version"]),
-    ]).then(([python, cpp, java, go, ruby]) => ({ python, cpp, java, go, ruby }));
+      // Go may live in a local toolchain dir rather than the system PATH
+      (async () => {
+        const sys = await versionOf("go", ["version"]);
+        if (sys) return { version: sys, bin: "go" };
+        const local = await versionOf(GO_FALLBACK_BIN, ["version"]);
+        return local ? { version: local, bin: GO_FALLBACK_BIN } : { version: null, bin: "" };
+      })(),
+    ]).then(([python, cpp, java, ruby, go]) => ({
+      python,
+      cpp,
+      java,
+      ruby,
+      go: go.version,
+      goBin: go.bin,
+    }));
   }
   return runtimesCache;
 }
@@ -273,13 +305,61 @@ export async function POST(req: NextRequest) {
       return finishHybrid({ lang, code, runtimes, run, tmp });
     }
 
-    // --------------------------------------------- go / ruby: unavailable ---
-    const label = lang === "go" ? "Go" : "Ruby";
+    // ------------------------------------------------------ go: hybrid ---
+    if (lang === "go") {
+      if (!runtimes.go) {
+        return NextResponse.json({
+          mode: "unavailable",
+          language: "go",
+          limitations: [
+            "No Go toolchain is installed on the server, so nothing can be executed here.",
+            "The trace below is AI-simulated and may be inaccurate.",
+          ],
+        });
+      }
+      await fs.writeFile(path.join(tmp, "main.go"), code, "utf8");
+      // a persistent build cache keeps repeat compiles fast; the sandbox tmp
+      // dir is deleted after every run, so GOCACHE must live outside of it
+      const goRoot = runtimes.goBin.endsWith("/bin/go") ? runtimes.goBin.replace(/\/bin\/go$/, "") : "";
+      const compile = await sandbox(
+        tmp,
+        `${JSON.stringify(runtimes.goBin)} build -o main main.go`,
+        75_000,
+        "",
+        {
+          GOCACHE: "/home/z/.cache/cv-go-build",
+          GOPATH: "/home/z/.cache/cv-gopath",
+          GO111MODULE: "off",
+          GOPROXY: "off",
+          GOTOOLCHAIN: "local",
+          ...(goRoot ? { GOROOT: goRoot } : {}),
+        },
+      );
+      if (compile.code !== 0 || compile.stderr.trim()) {
+        const firstErr =
+          compile.stderr.split("\n").find((l) => /error|\.go:/i.test(l)) ??
+          compile.stderr.split("\n")[0] ??
+          "compilation failed";
+        const lineMatch = /main\.go:(\d+)/.exec(compile.stderr);
+        return NextResponse.json({
+          mode: "real",
+          stage: "compile",
+          language: "go",
+          runtime: `Go ${((runtimes.go.match(/go(\d+[\w.]*)/) ?? ["", runtimes.go])[1] ?? runtimes.go)}`,
+          error: { message: firstErr.trim().slice(0, 400), line: lineMatch ? Number(lineMatch[1]) : 0 },
+          stderr: compile.stderr,
+        });
+      }
+      const run = await sandbox(tmp, "./main", 12_000, "-t 10 -f 51200");
+      return finishHybrid({ lang, code, runtimes, run, tmp });
+    }
+
+    // ------------------------------------------------ ruby: unavailable ---
     return NextResponse.json({
       mode: "unavailable",
-      language: lang,
+      language: "ruby",
       limitations: [
-        `No ${label} runtime is installed in this environment, so the program cannot be executed for real.`,
+        "No Ruby runtime is installed on the server. The browser normally runs Ruby itself via ruby.wasm (a real WebAssembly interpreter); that runtime could not be loaded.",
         "The trace below is AI-simulated and may deviate from exact language semantics.",
       ],
     });
@@ -304,14 +384,16 @@ async function finishHybrid({
 }: {
   lang: string;
   code: string;
-  runtimes: Record<string, string | null>;
+  runtimes: Runtimes;
   run: RunResult;
   tmp: string;
 }) {
   const runtimeLabel =
     lang === "cpp"
       ? `g++ ${runtimes.cpp} (compiled + ran)`
-      : `OpenJDK ${(runtimes.java.match(/(\d+[\d._]*)/) ?? [""])[0] || runtimes.java} (single-file mode)`;
+      : lang === "go"
+        ? `Go ${((runtimes.go ?? "").match(/go(\d+[\w.]*)/) ?? ["", runtimes.go ?? ""])[1] || runtimes.go} (compiled + ran)`
+        : `OpenJDK ${(runtimes.java.match(/(\d+[\d._]*)/) ?? [""])[0] || runtimes.java} (single-file mode)`;
   const base = {
     mode: "hybrid",
     language: lang,

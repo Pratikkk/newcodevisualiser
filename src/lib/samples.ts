@@ -13,8 +13,8 @@ export const LANGUAGES: { id: Language; label: string; hint: string }[] = [
   { id: "python", label: "Python", hint: "Real CPython runtime — genuine steps & output" },
   { id: "cpp", label: "C++", hint: "Real g++ compile + run, AI-inferred steps" },
   { id: "java", label: "Java", hint: "Real OpenJDK run, AI-inferred steps" },
-  { id: "go", label: "Go", hint: "AI-simulated (no runtime on the server)" },
-  { id: "ruby", label: "Ruby", hint: "AI-simulated (no runtime on the server)" },
+  { id: "go", label: "Go", hint: "Real compile + run (server), AI-inferred steps" },
+  { id: "ruby", label: "Ruby", hint: "Real Ruby VM (WebAssembly) in your browser" },
   { id: "sql", label: "SQL", hint: "Runs in a mini in-browser database" },
 ];
 
