@@ -2306,8 +2306,8 @@ export default function Home() {
                       setCode(buggyCode);
                       visualize(buggyCode, "javascript");
                     }}
-                    onSolved={(id, found, total) =>
-                      award([{ type: "bug-hunt", id, found, total }])
+                    onSolved={(id, found, total, xp) =>
+                      award([{ type: "bug-hunt", id, found, total, xp }])
                     }
                   />
                 </TabsContent>

@@ -62,7 +62,7 @@ export type XpEvent =
   | { type: "daily-challenge" }
   | { type: "sql-challenge"; id: string }
   | { type: "srs-review"; correct: number; total: number }
-  | { type: "bug-hunt"; id: string; found: number; total: number };
+  | { type: "bug-hunt"; id: string; found: number; total: number; xp: number };
 
 const STREAK_5_BONUS = 20;
 const QUIZ_PERFECT_BONUS = 15;
@@ -283,7 +283,7 @@ export function applyEvents(state: LearningState, events: XpEvent[]): AwardResul
         s.stats.bugHuntSolved ??= [];
         if (!s.stats.bugHuntSolved.includes(ev.id)) {
           s.stats.bugHuntSolved.push(ev.id);
-          gained += 25;
+          gained += Math.max(0, ev.xp); // difficulty-scaled, computed by huntXp
         }
         break;
       }

@@ -323,3 +323,68 @@ export function gradeBugHunt(ch: BugHuntChallenge, marked: number[]): HuntGrade 
 }
 
 export const bugLinesOf = (ch: BugHuntChallenge): number[] => ch.bugs.map((b) => b.line);
+
+// ---------------------------------------------------------------------------
+// XP — scaled by difficulty, penalized by hints, bonus for a clean first try
+// ---------------------------------------------------------------------------
+
+export const HUNT_XP: Record<HuntDifficulty, number> = {
+  easy: 20,
+  medium: 30,
+  hard: 40,
+};
+export const HINT_PENALTY = 8;
+export const FIRST_TRY_BONUS = 10;
+
+/** XP for a perfect solve. Hint penalties floor at half the base value. */
+export function huntXp(difficulty: HuntDifficulty, hintsUsed: number, attempts: number): number {
+  const base = HUNT_XP[difficulty];
+  let xp = base - hintsUsed * HINT_PENALTY;
+  xp = Math.max(Math.round(base / 2), xp);
+  if (attempts === 1 && hintsUsed === 0) xp += FIRST_TRY_BONUS;
+  return xp;
+}
+
+// ---------------------------------------------------------------------------
+// Per-hunt session persistence — in-progress marks, attempts and best times
+// survive a page refresh. Key: cv_bughunt_v1
+// ---------------------------------------------------------------------------
+
+export interface HuntSession {
+  /** lines currently marked as suspects */
+  suspects: number[];
+  attempts: number;
+  hintsUsed: number;
+  elapsedSec: number;
+  solved: boolean;
+}
+
+const SESSION_KEY = "cv_bughunt_v1";
+
+function readSessions(): Record<string, HuntSession> {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, HuntSession>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadHuntSessions(): Record<string, HuntSession> {
+  if (typeof window === "undefined") return {};
+  return readSessions();
+}
+
+export function saveHuntSession(id: string, session: HuntSession | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    const sessions = readSessions();
+    if (session) sessions[id] = session;
+    else delete sessions[id];
+    localStorage.setItem(SESSION_KEY, JSON.stringify(sessions));
+  } catch {
+    // storage may be unavailable (private mode)
+  }
+}
