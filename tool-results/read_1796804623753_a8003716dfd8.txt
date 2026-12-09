@@ -1,0 +1,765 @@
+     1→"use client";
+     2→
+     3→import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+     4→import { useTheme } from "next-themes";
+     5→import { useReducedMotion } from "framer-motion";
+     6→import { Minus, Plus, Scan, ImageDown, FileCode2 } from "lucide-react";
+     7→import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
+     8→import { NodeBadge, VisualState } from "@/lib/visual-state";
+     9→import { exportFlowchartImage } from "@/lib/export-image";
+    10→import { useToast } from "@/hooks/use-toast";
+    11→import { Button } from "@/components/ui/button";
+    12→
+    13→interface Geom {
+    14→  cx: number;
+    15→  cy: number;
+    16→  w: number;
+    17→  h: number;
+    18→  top: number;
+    19→  bottom: number;
+    20→  left: number;
+    21→  right: number;
+    22→}
+    23→
+    24→const SIZES: Record<string, { w: number; h: number }> = {
+    25→  start: { w: 150, h: 42 },
+    26→  end: { w: 150, h: 42 },
+    27→  process: { w: 200, h: 48 },
+    28→  io: { w: 200, h: 48 },
+    29→  decision: { w: 224, h: 78 },
+    30→  return: { w: 180, h: 44 },
+    31→  break: { w: 110, h: 36 },
+    32→  continue: { w: 110, h: 36 },
+    33→  join: { w: 16, h: 16 },
+    34→};
+    35→
+    36→function wrapLabel(label: string, maxChars: number): string[] {
+    37→  if (!label) return [];
+    38→  const words = label.split(" ");
+    39→  const lines: string[] = [];
+    40→  let cur = "";
+    41→  for (const w of words) {
+    42→    if ((cur + " " + w).trim().length > maxChars && cur) {
+    43→      lines.push(cur.trim());
+    44→      cur = w;
+    45→    } else {
+    46→      cur = (cur + " " + w).trim();
+    47→    }
+    48→    // hard break for very long tokens
+    49→    while (cur.length > maxChars + 6) {
+    50→      lines.push(cur.slice(0, maxChars));
+    51→      cur = cur.slice(maxChars);
+    52→    }
+    53→  }
+    54→  if (cur) lines.push(cur.trim());
+    55→  return lines.slice(0, 4);
+    56→}
+    57→
+    58→interface NodeColor {
+    59→  fill: string;
+    60→  stroke: string;
+    61→  text: string;
+    62→}
+    63→
+    64→// SVG node colors are applied as attributes, so Tailwind dark: classes can't
+    65→// be used directly — instead keep light/dark tables and pick one from the
+    66→// resolved theme (SSR renders the light palette first to avoid flicker).
+    67→const NODE_COLORS: Record<
+    68→  "light" | "dark",
+    69→  {
+    70→    active: Record<string, NodeColor>;
+    71→    visited: Record<string, NodeColor>;
+    72→    idle: Record<string, NodeColor>;
+    73→  }
+    74→> = {
+    75→  light: {
+    76→    active: {
+    77→      decision: { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" },
+    78→      io: { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" },
+    79→      return: { fill: "#ffe4e6", stroke: "#e11d48", text: "#881337" },
+    80→      break: { fill: "#ffedd5", stroke: "#ea580c", text: "#9a3412" },
+    81→      startEnd: { fill: "#334155", stroke: "#0f172a", text: "#ffffff" },
+    82→      default: { fill: "#d1fae5", stroke: "#059669", text: "#064e3b" },
+    83→    },
+    84→    visited: {
+    85→      decision: { fill: "#fffbeb", stroke: "#f59e0b", text: "#b45309" },
+    86→      io: { fill: "#ecfdf5", stroke: "#10b981", text: "#047857" },
+    87→      return: { fill: "#fff1f2", stroke: "#fb7185", text: "#9f1239" },
+    88→      startEnd: { fill: "#475569", stroke: "#1e293b", text: "#ffffff" },
+    89→      default: { fill: "#f0fdf4", stroke: "#6ee7b7", text: "#065f46" },
+    90→    },
+    91→    idle: {
+    92→      decision: { fill: "#fffbeb", stroke: "#d6d3d1", text: "#78716c" },
+    93→      io: { fill: "#f7fee7", stroke: "#d6d3d1", text: "#78716c" },
+    94→      return: { fill: "#fff1f2", stroke: "#d6d3d1", text: "#78716c" },
+    95→      break: { fill: "#fff7ed", stroke: "#d6d3d1", text: "#78716c" },
+    96→      start: { fill: "#1e293b", stroke: "#0f172a", text: "#e2e8f0" },
+    97→      end: { fill: "#475569", stroke: "#334155", text: "#e2e8f0" },
+    98→      default: { fill: "#ffffff", stroke: "#d6d3d1", text: "#57534e" },
+    99→    },
+   100→  },
+   101→  dark: {
+   102→    active: {
+   103→      decision: { fill: "#451a03", stroke: "#f59e0b", text: "#fcd34d" },
+   104→      io: { fill: "#022c22", stroke: "#10b981", text: "#6ee7b7" },
+   105→      return: { fill: "#4c0519", stroke: "#f43f5e", text: "#fda4af" },
+   106→      break: { fill: "#431407", stroke: "#f97316", text: "#fdba74" },
+   107→      startEnd: { fill: "#1e293b", stroke: "#64748b", text: "#f8fafc" },
+   108→      default: { fill: "#022c22", stroke: "#10b981", text: "#6ee7b7" },
+   109→    },
+   110→    visited: {
+   111→      decision: { fill: "#451a03", stroke: "#f59e0b", text: "#fbbf24" },
+   112→      io: { fill: "#022c22", stroke: "#10b981", text: "#34d399" },
+   113→      return: { fill: "#4c0519", stroke: "#fb7185", text: "#fda4af" },
+   114→      startEnd: { fill: "#334155", stroke: "#64748b", text: "#f8fafc" },
+   115→      default: { fill: "#022c22", stroke: "#34d399", text: "#6ee7b7" },
+   116→    },
+   117→    idle: {
+   118→      decision: { fill: "#451a03", stroke: "#52525b", text: "#a1a1aa" },
+   119→      io: { fill: "#1a2e05", stroke: "#52525b", text: "#a1a1aa" },
+   120→      return: { fill: "#4c0519", stroke: "#52525b", text: "#a1a1aa" },
+   121→      break: { fill: "#431407", stroke: "#52525b", text: "#a1a1aa" },
+   122→      start: { fill: "#1e293b", stroke: "#64748b", text: "#f8fafc" },
+   123→      end: { fill: "#334155", stroke: "#64748b", text: "#f8fafc" },
+   124→      default: { fill: "#27272a", stroke: "#52525b", text: "#d4d4d8" },
+   125→    },
+   126→  },
+   127→};
+   128→
+   129→function nodeFill(kind: string, active: boolean, visited: boolean, dark: boolean): NodeColor {
+   130→  const palette = dark ? NODE_COLORS.dark : NODE_COLORS.light;
+   131→  if (active) {
+   132→    switch (kind) {
+   133→      case "decision":
+   134→        return palette.active.decision;
+   135→      case "io":
+   136→        return palette.active.io;
+   137→      case "return":
+   138→        return palette.active.return;
+   139→      case "break":
+   140→      case "continue":
+   141→        return palette.active.break;
+   142→      case "start":
+   143→      case "end":
+   144→        return palette.active.startEnd;
+   145→      default:
+   146→        return palette.active.default;
+   147→    }
+   148→  }
+   149→  if (visited) {
+   150→    switch (kind) {
+   151→      case "decision":
+   152→        return palette.visited.decision;
+   153→      case "io":
+   154→        return palette.visited.io;
+   155→      case "return":
+   156→        return palette.visited.return;
+   157→      case "start":
+   158→      case "end":
+   159→        return palette.visited.startEnd;
+   160→      default:
+   161→        return palette.visited.default;
+   162→    }
+   163→  }
+   164→  switch (kind) {
+   165→    case "decision":
+   166→      return palette.idle.decision;
+   167→    case "io":
+   168→      return palette.idle.io;
+   169→    case "return":
+   170→      return palette.idle.return;
+   171→    case "break":
+   172→    case "continue":
+   173→      return palette.idle.break;
+   174→    case "start":
+   175→      return palette.idle.start;
+   176→    case "end":
+   177→      return palette.idle.end;
+   178→    default:
+   179→      return palette.idle.default;
+   180→  }
+   181→}
+   182→
+   183→export function edgeGeometry(edge: { kind: string }, from: Geom, to: Geom): { d: string; lp?: [number, number] } {
+   184→  const vertical = Math.abs(from.cx - to.cx) < 2;
+   185→  switch (edge.kind) {
+   186→    case "main": {
+   187→      if (vertical) {
+   188→        return { d: `M ${from.cx} ${from.bottom} L ${to.cx} ${to.top}`, lp: [from.cx + 8, from.bottom + 14] };
+   189→      }
+   190→      const midY = (from.bottom + to.top) / 2;
+   191→      return {
+   192→        d: `M ${from.cx} ${from.bottom} L ${from.cx} ${midY} L ${to.cx} ${midY} L ${to.cx} ${to.top}`,
+   193→        lp: [from.cx + 8, from.bottom + 12],
+   194→      };
+   195→    }
+   196→    case "false": {
+   197→      if (vertical) {
+   198→        return { d: `M ${from.cx} ${from.bottom} L ${to.cx} ${to.top}`, lp: [from.cx + 8, from.bottom + 14] };
+   199→      }
+   200→      return {
+   201→        d: `M ${from.right} ${from.cy} L ${to.cx} ${from.cy} L ${to.cx} ${to.top}`,
+   202→        lp: [from.right + 8, from.cy - 10],
+   203→      };
+   204→    }
+   205→    case "loop": {
+   206→      const ym = from.bottom + 22;
+   207→      const lx = to.cx - 118;
+   208→      return {
+   209→        d: `M ${from.cx} ${from.bottom} L ${from.cx} ${ym} L ${lx} ${ym} L ${lx} ${to.cy} L ${to.left} ${to.cy}`,
+   210→      };
+   211→    }
+   212→    case "break": {
+   213→      const ym = Math.min(from.bottom + 20, to.top - 12);
+   214→      return {
+   215→        d: `M ${from.cx} ${from.bottom} L ${from.cx} ${ym} L ${to.cx} ${ym} L ${to.cx} ${to.top}`,
+   216→      };
+   217→    }
+   218→    default:
+   219→      return { d: `M ${from.cx} ${from.bottom} L ${to.cx} ${to.top}` };
+   220→  }
+   221→}
+   222→
+   223→const BADGE_COLORS: Record<NodeBadge["tone"], Record<"light" | "dark", NodeColor>> = {
+   224→  true: {
+   225→    light: { fill: "#d1fae5", stroke: "#059669", text: "#065f46" },
+   226→    dark: { fill: "#064e3b", stroke: "#34d399", text: "#d1fae5" },
+   227→  },
+   228→  false: {
+   229→    light: { fill: "#ffe4e6", stroke: "#e11d48", text: "#9f1239" },
+   230→    dark: { fill: "#4c0519", stroke: "#f43f5e", text: "#fda4af" },
+   231→  },
+   232→  count: {
+   233→    light: { fill: "#fef3c7", stroke: "#d97706", text: "#92400e" },
+   234→    dark: { fill: "#451a03", stroke: "#f59e0b", text: "#fcd34d" },
+   235→  },
+   236→  out: {
+   237→    light: { fill: "#047857", stroke: "#047857", text: "#ecfdf5" },
+   238→    dark: { fill: "#064e3b", stroke: "#34d399", text: "#d1fae5" },
+   239→  },
+   240→  value: {
+   241→    light: { fill: "#334155", stroke: "#334155", text: "#e2e8f0" },
+   242→    dark: { fill: "#1e293b", stroke: "#64748b", text: "#f8fafc" },
+   243→  },
+   244→};
+   245→
+   246→function badgeColors(tone: NodeBadge["tone"], dark: boolean): NodeColor {
+   247→  return dark ? BADGE_COLORS[tone].dark : BADGE_COLORS[tone].light;
+   248→}
+   249→
+   250→interface Props {
+   251→  flow: Flowchart;
+   252→  activeNodeId: string | null;
+   253→  visitedIds: Set<string>;
+   254→  selectedNodeId: string | null;
+   255→  onSelect: (id: string) => void;
+   256→  /** derived badges + traversed-edge trail (see computeVisualState) */
+   257→  visual?: VisualState;
+   258→}
+   259→
+   260→const MIN_ZOOM = 0.4;
+   261→const MAX_ZOOM = 2.5;
+   262→const ZOOM_STEP = 1.25;
+   263→
+   264→export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId, onSelect, visual }: Props) {
+   265→  const { resolvedTheme } = useTheme();
+   266→  const isDark = resolvedTheme === "dark";
+   267→  const containerRef = useRef<HTMLDivElement>(null);
+   268→  const svgRef = useRef<SVGSVGElement>(null);
+   269→  const { toast } = useToast();
+   270→  const [zoom, setZoom] = useState(1);
+   271→  const [panning, setPanning] = useState(false);
+   272→  const reducedMotion = useReducedMotion();
+   273→  const zoomRef = useRef(1);
+   274→  const panStart = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
+   275→
+   276→  useEffect(() => {
+   277→    zoomRef.current = zoom;
+   278→  }, [zoom]);
+   279→
+   280→  const applyZoom = useCallback((nzRaw: number, anchor?: { x: number; y: number }) => {
+   281→    const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nzRaw));
+   282→    const el = containerRef.current;
+   283→    if (!el) {
+   284→      setZoom(nz);
+   285→      return;
+   286→    }
+   287→    const rect = el.getBoundingClientRect();
+   288→    const px = anchor ? anchor.x - rect.left : el.clientWidth / 2;
+   289→    const py = anchor ? anchor.y - rect.top : el.clientHeight / 2;
+   290→    const oz = zoomRef.current;
+   291→    if (Math.abs(nz - oz) < 1e-9) return;
+   292→    // keep the anchored content point fixed under the cursor/viewport center
+   293→    const ox = (el.scrollLeft + px) / oz;
+   294→    const oy = (el.scrollTop + py) / oz;
+   295→    // update the ref synchronously so rapid wheel events / quick clicks compose correctly
+   296→    zoomRef.current = nz;
+   297→    setZoom(nz);
+   298→    requestAnimationFrame(() => {
+   299→      el.scrollLeft = ox * nz - px;
+   300→      el.scrollTop = oy * nz - py;
+   301→    });
+   302→  }, []);
+   303→
+   304→  // Ctrl/Cmd + wheel zooms around the cursor
+   305→  useEffect(() => {
+   306→    const el = containerRef.current;
+   307→    if (!el) return;
+   308→    const onWheel = (e: WheelEvent) => {
+   309→      if (!e.ctrlKey && !e.metaKey) return;
+   310→      e.preventDefault();
+   311→      applyZoom(zoomRef.current * (e.deltaY < 0 ? 1.1 : 1 / 1.1), { x: e.clientX, y: e.clientY });
+   312→    };
+   313→    el.addEventListener("wheel", onWheel, { passive: false });
+   314→    return () => el.removeEventListener("wheel", onWheel);
+   315→  }, [applyZoom]);
+   316→
+   317→  // drag-to-pan on the canvas background (mouse only; touch keeps native scrolling)
+   318→  const onPointerDown = (e: React.PointerEvent) => {
+   319→    if (e.pointerType !== "mouse" || e.button !== 0) return;
+   320→    const target = e.target as Element;
+   321→    if (target.closest('[role="button"]')) return; // let node clicks through
+   322→    const el = containerRef.current;
+   323→    if (!el) return;
+   324→    panStart.current = { x: e.clientX, y: e.clientY, sl: el.scrollLeft, st: el.scrollTop };
+   325→    setPanning(true);
+   326→  };
+   327→  const onPointerMove = (e: React.PointerEvent) => {
+   328→    const s = panStart.current;
+   329→    const el = containerRef.current;
+   330→    if (!s || !el) return;
+   331→    el.scrollLeft = s.sl - (e.clientX - s.x);
+   332→    el.scrollTop = s.st - (e.clientY - s.y);
+   333→  };
+   334→  const endPan = () => {
+   335→    panStart.current = null;
+   336→    setPanning(false);
+   337→  };
+   338→
+   339→  // export the flowchart as a PNG / SVG image (theme-aware background)
+   340→  const exportImage = useCallback(
+   341→    (format: "png" | "svg") => {
+   342→      const svg = svgRef.current;
+   343→      if (!svg) return;
+   344→      const background = isDark ? "#18181b" : "#ffffff";
+   345→      const filename = format === "png" ? "flowchart.png" : "flowchart.svg";
+   346→      exportFlowchartImage(svg, format, filename, background)
+   347→        .then(() => {
+   348→          toast({
+   349→            title: format === "png" ? "PNG downloaded" : "SVG downloaded",
+   350→            description: `${filename} captures the flowchart exactly as it looks now.`,
+   351→          });
+   352→        })
+   353→        .catch(() => {
+   354→          toast({
+   355→            title: "Export failed",
+   356→            description: "Your browser blocked the image download. Try a different browser.",
+   357→          });
+   358→        });
+   359→    },
+   360→    [isDark, toast],
+   361→  );
+   362→
+   363→  // the command palette triggers exports through a window event (it has no
+   364→  // direct handle on this component's refs)
+   365→  useEffect(() => {
+   366→    const onExport = (e: Event) => {
+   367→      const format = (e as CustomEvent<string>).detail === "svg" ? "svg" : "png";
+   368→      exportImage(format);
+   369→    };
+   370→    window.addEventListener("cv-export-flowchart", onExport);
+   371→    return () => window.removeEventListener("cv-export-flowchart", onExport);
+   372→  }, [exportImage]);
+   373→
+   374→  const sectionMap = useMemo(() => {
+   375→    const m = new Map<string, { startY: number; label: string; kind: string }>();
+   376→    for (const s of flow.sections) m.set(s.id, s);
+   377→    return m;
+   378→  }, [flow]);
+   379→
+   380→  const geomOf = useMemo(() => {
+   381→    const m = new Map<string, Geom>();
+   382→    for (const node of flow.nodes.values()) {
+   383→      const sec = sectionMap.get(node.section)!;
+   384→      const size = SIZES[node.kind] ?? SIZES.process;
+   385→      const cx = node.col * COL_W + COL_W / 2;
+   386→      const cy = sec.startY + node.row * ROW_H + ROW_H / 2;
+   387→      m.set(node.id, {
+   388→        cx,
+   389→        cy,
+   390→        w: size.w,
+   391→        h: size.h,
+   392→        top: cy - size.h / 2,
+   393→        bottom: cy + size.h / 2,
+   394→        left: cx - size.w / 2,
+   395→        right: cx + size.w / 2,
+   396→      });
+   397→    }
+   398→    return m;
+   399→  }, [flow, sectionMap]);
+   400→
+   401→  const totalHeight = useMemo(() => {
+   402→    const last = flow.sections[flow.sections.length - 1];
+   403→    return last ? last.startY + last.height + 16 : 400;
+   404→  }, [flow]);
+   405→  const totalWidth = useMemo(() => Math.max(680, ...flow.sections.map((s) => s.cols * COL_W)), [flow]);
+   406→
+   407→  // zoom level that fits the whole flowchart inside the visible container
+   408→  const fitZoom = useCallback((): number => {
+   409→    const el = containerRef.current;
+   410→    if (!el) return 1;
+   411→    const z = Math.min(
+   412→      (el.clientWidth - 24) / totalWidth,
+   413→      (el.clientHeight - 24) / totalHeight,
+   414→    );
+   415→    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+   416→  }, [totalWidth, totalHeight]);
+   417→
+   418→  // auto-scroll the container so the active node is centered
+   419→  useEffect(() => {
+   420→    if (!activeNodeId) return;
+   421→    const node = flow.nodes.get(activeNodeId);
+   422→    if (!node) return;
+   423→    const g = geomOf.get(activeNodeId);
+   424→    const el = containerRef.current;
+   425→    if (!g || !el) return;
+   426→    const targetTop = Math.max(0, g.cy * zoom - el.clientHeight / 2);
+   427→    const targetLeft = Math.max(0, g.cx * zoom - el.clientWidth / 2);
+   428→    el.scrollTo({ top: targetTop, left: targetLeft, behavior: "smooth" });
+   429→  }, [activeNodeId, flow, geomOf, zoom]);
+   430→
+   431→  return (
+   432→    <div className="relative h-full w-full">
+   433→      <div
+   434→        ref={containerRef}
+   435→        className={`h-full w-full overflow-auto fc-scroll ${panning ? "cursor-grabbing select-none" : ""}`}
+   436→        role="region"
+   437→        aria-label="Execution flowchart"
+   438→        onDoubleClick={(e) => {
+   439→          // double-clicking the canvas background fits the whole chart
+   440→          if ((e.target as Element).closest('[role="button"]')) return;
+   441→          applyZoom(fitZoom());
+   442→        }}
+   443→        onPointerDown={onPointerDown}
+   444→        onPointerMove={onPointerMove}
+   445→        onPointerUp={endPan}
+   446→        onPointerLeave={endPan}
+   447→      >
+   448→        <div style={{ width: totalWidth * zoom, height: totalHeight * zoom }}>
+   449→          <svg
+   450→            ref={svgRef}
+   451→            width={totalWidth}
+   452→            height={totalHeight}
+   453→            className="block cursor-grab"
+   454→            style={{ transform: `scale(${zoom})`, transformOrigin: "top left" }}
+   455→          >
+   456→        <defs>
+   457→          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+   458→            <path d="M 0 0 L 10 5 L 0 10 z" fill={isDark ? "#52525b" : "#a8a29e"} />
+   459→          </marker>
+   460→          <marker id="arrow-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+   461→            <path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b" />
+   462→          </marker>
+   463→          <marker id="arrow-break" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+   464→            <path d="M 0 0 L 10 5 L 0 10 z" fill="#fb7185" />
+   465→          </marker>
+   466→          <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+   467→            <path d="M 0 0 L 10 5 L 0 10 z" fill="#059669" />
+   468→          </marker>
+   469→        </defs>
+   470→
+   471→        {/* section titles */}
+   472→        {flow.sections.map((sec) => (
+   473→          <g key={`title-${sec.id}`}>
+   474→            <text
+   475→              x={8}
+   476→              y={sec.startY - 10}
+   477→              className="fill-zinc-400 font-semibold"
+   478→              fontSize={11}
+   479→              style={{ letterSpacing: "0.08em", textTransform: "uppercase" }}
+   480→            >
+   481→              {sec.kind === "main" ? "main program" : `function ${sec.label}`}
+   482→            </text>
+   483→            <line x1={8} y1={sec.startY - 4} x2={totalWidth - 8} y2={sec.startY - 4} stroke={isDark ? "#3f3f46" : "#e7e5e4"} strokeDasharray="4 4" />
+   484→          </g>
+   485→        ))}
+   486→
+   487→        {/* edges */}
+   488→        {flow.edges.map((edge) => {
+   489→          const from = geomOf.get(edge.from);
+   490→          const to = geomOf.get(edge.to);
+   491→          if (!from || !to) return null;
+   492→          const { d, lp } = edgeGeometry(edge, from, to);
+   493→          const isActive =
+   494→            (activeNodeId != null && (edge.from === activeNodeId || edge.to === activeNodeId)) ?? false;
+   495→          const isLast = visual?.lastEdgeId === edge.id;
+   496→          const isTrail =
+   497→            !isActive && visual?.traversedEdges.has(edge.id) === true &&
+   498→            (edge.kind === "main" || edge.kind === "false");
+   499→          const stroke =
+   500→            isLast
+   501→              ? edge.kind === "loop"
+   502→                ? "#d97706"
+   503→                : edge.kind === "break"
+   504→                  ? "#e11d48"
+   505→                  : "#047857"
+   506→              : edge.kind === "loop"
+   507→                ? "#f59e0b"
+   508→                : edge.kind === "break"
+   509→                  ? "#fb7185"
+   510→                  : isActive
+   511→                    ? "#059669"
+   512→                    : isTrail
+   513→                      ? "#34d399"
+   514→                      : isDark
+   515→                        ? "#52525b"
+   516→                        : "#a8a29e";
+   517→          const marker =
+   518→            edge.kind === "loop"
+   519→              ? "url(#arrow-loop)"
+   520→              : edge.kind === "break"
+   521→                ? "url(#arrow-break)"
+   522→                : isActive || isTrail || isLast
+   523→                  ? "url(#arrow-active)"
+   524→                  : "url(#arrow)";
+   525→          const dash = edge.kind === "loop" || edge.kind === "break" ? "6 4" : undefined;
+   526→          const edgeLabelFill =
+   527→            edge.label === "true" ? (isDark ? "#34d399" : "#059669") : isDark ? "#fb7185" : "#e11d48";
+   528→          return (
+   529→            <g key={edge.id}>
+   530→              <path
+   531→                id={`fc-edge-${edge.id}`}
+   532→                d={d}
+   533→                fill="none"
+   534→                stroke={stroke}
+   535→                strokeWidth={isLast ? 2.8 : isActive ? 2.4 : isTrail ? 2 : 1.6}
+   536→                markerEnd={marker}
+   537→                strokeDasharray={isActive && !dash ? "8 6" : dash}
+   538→                className={`${isActive ? "fc-edge-flow" : ""} ${
+   539→                  isLast
+   540→                    ? edge.kind === "loop"
+   541→                      ? "fc-edge-last-loop"
+   542→                      : edge.kind === "break"
+   543→                        ? "fc-edge-last-break"
+   544→                        : "fc-edge-last"
+   545→                    : ""
+   546→                }`}
+   547→              />
+   548→              {edge.label && lp && (
+   549→                <text x={lp[0]} y={lp[1]} fontSize={11} fontWeight={700} fill={edgeLabelFill}>
+   550→                  {edge.label === "true" ? "T" : "F"}
+   551→                </text>
+   552→              )}
+   553→            </g>
+   554→          );
+   555→        })}
+   556→
+   557→        {/* traveling execution pulse: dots glide along the edge just taken */}
+   558→        {(() => {
+   559→          if (reducedMotion) return null;
+   560→          const lastId = visual?.lastEdgeId;
+   561→          if (!lastId || !flow.edges.some((e) => e.id === lastId)) return null;
+   562→          return (
+   563→            <g aria-hidden className="pointer-events-none">
+   564→              <circle r={4.5} fill="#059669" stroke={isDark ? "#18181b" : "#ffffff"} strokeWidth={1.2}>
+   565→                <animateMotion dur="0.85s" repeatCount="indefinite">
+   566→                  <mpath href={`#fc-edge-${lastId}`} />
+   567→                </animateMotion>
+   568→              </circle>
+   569→              <circle r={2.5} fill="#34d399" opacity={0.75}>
+   570→                <animateMotion dur="0.85s" begin="-0.42s" repeatCount="indefinite">
+   571→                  <mpath href={`#fc-edge-${lastId}`} />
+   572→                </animateMotion>
+   573→              </circle>
+   574→            </g>
+   575→          );
+   576→        })()}
+   577→
+   578→        {/* nodes */}
+   579→        {[...flow.nodes.values()].map((node) => {
+   580→          const g = geomOf.get(node.id)!;
+   581→          const active = node.id === activeNodeId;
+   582→          const visited = visitedIds.has(node.id) && !active;
+   583→          const selected = node.id === selectedNodeId;
+   584→          const c = nodeFill(node.kind, active, visited, isDark);
+   585→          const lines = wrapLabel(node.label, node.kind === "decision" ? 17 : 22);
+   586→          const lineH = 15;
+   587→          const textY = g.cy - ((lines.length - 1) * lineH) / 2 + 4;
+   588→          const common = {
+   589→            id: `fc-node-${node.id}`,
+   590→            onClick: () => onSelect(node.id),
+   591→            className: `cursor-pointer transition-all duration-200 ${active ? "fc-active" : ""} ${visited ? "fc-node-pop" : ""}`,
+   592→            style: active ? { filter: "drop-shadow(0 0 6px rgba(5,150,105,0.55))" } : undefined,
+   593→          };
+   594→
+   595→          let shape: React.ReactNode;
+   596→          if (node.kind === "decision") {
+   597→            const pts = `${g.cx},${g.top} ${g.right},${g.cy} ${g.cx},${g.bottom} ${g.left},${g.cy}`;
+   598→            shape = <polygon points={pts} fill={c.fill} stroke={c.stroke} strokeWidth={active || selected ? 2.5 : 1.5} />;
+   599→          } else if (node.kind === "io") {
+   600→            const sk = 14;
+   601→            const pts = `${g.left + sk},${g.top} ${g.right},${g.top} ${g.right - sk},${g.bottom} ${g.left},${g.bottom}`;
+   602→            shape = <polygon points={pts} fill={c.fill} stroke={c.stroke} strokeWidth={active || selected ? 2.5 : 1.5} />;
+   603→          } else if (node.kind === "join") {
+   604→            shape = <circle cx={g.cx} cy={g.cy} r={8} fill={c.fill} stroke={c.stroke} strokeWidth={1.5} />;
+   605→          } else if (node.kind === "start" || node.kind === "end") {
+   606→            shape = (
+   607→              <rect
+   608→                x={g.left}
+   609→                y={g.top}
+   610→                width={g.w}
+   611→                height={g.h}
+   612→                rx={21}
+   613→                fill={c.fill}
+   614→                stroke={c.stroke}
+   615→                strokeWidth={active || selected ? 2.5 : 1.5}
+   616→              />
+   617→            );
+   618→          } else {
+   619→            shape = (
+   620→              <rect
+   621→                x={g.left}
+   622→                y={g.top}
+   623→                width={g.w}
+   624→                height={g.h}
+   625→                rx={node.kind === "break" || node.kind === "continue" ? 10 : 8}
+   626→                fill={c.fill}
+   627→                stroke={c.stroke}
+   628→                strokeWidth={active || selected ? 2.5 : 1.5}
+   629→              />
+   630→            );
+   631→          }
+   632→
+   633→          return (
+   634→            <g key={node.id} {...common} role="button" aria-label={node.label || node.kind}>
+   635→              {shape}
+   636→              {lines.map((ln, i) => (
+   637→                <text
+   638→                  key={i}
+   639→                  x={g.cx}
+   640→                  y={textY + i * lineH}
+   641→                  textAnchor="middle"
+   642→                  fontSize={node.kind === "break" || node.kind === "continue" ? 11 : 12.5}
+   643→                  fontWeight={active ? 700 : 500}
+   644→                  className="pointer-events-none select-none"
+   645→                  fill={c.text}
+   646→                  fontFamily="var(--font-geist-mono), ui-monospace, monospace"
+   647→                >
+   648→                  {ln}
+   649→                </text>
+   650→              ))}
+   651→              {/* value badges: decision result / iteration count / printed / computed value */}
+   652→              {(() => {
+   653→                const pills = visual?.badges.get(node.id);
+   654→                if (!pills || pills.length === 0) return null;
+   655→                const pillH = 17;
+   656→                const gap = 5;
+   657→                const fs = 10;
+   658→                const widths = pills.map((p) => p.text.length * 5.7 + 14);
+   659→                const total = widths.reduce((a, b) => a + b, 0) + gap * (pills.length - 1);
+   660→                let px = g.cx - total / 2;
+   661→                const py = g.bottom + 9;
+   662→                return pills.map((p, i) => {
+   663→                  const w = widths[i];
+   664→                  const x = px;
+   665→                  px += w + gap;
+   666→                  const col = badgeColors(p.tone, isDark);
+   667→                  return (
+   668→                    <g key={`badge-${i}`} className="pointer-events-none select-none">
+   669→                      <rect x={x} y={py} width={w} height={pillH} rx={pillH / 2} fill={col.fill} stroke={col.stroke} strokeWidth={1} />
+   670→                      <text
+   671→                        x={x + w / 2}
+   672→                        y={py + pillH / 2 + 3.5}
+   673→                        textAnchor="middle"
+   674→                        fontSize={fs}
+   675→                        fontWeight={700}
+   676→                        fill={col.text}
+   677→                        fontFamily="var(--font-geist-mono), ui-monospace, monospace"
+   678→                      >
+   679→                        {p.text}
+   680→                      </text>
+   681→                    </g>
+   682→                  );
+   683→                });
+   684→              })()}
+   685→            </g>
+   686→          );
+   687→        })}
+   688→          </svg>
+   689→        </div>
+   690→      </div>
+   691→
+   692→      {/* zoom controls - bottom right corner */}
+   693→      <div
+   694→        className="absolute bottom-3 right-3 z-10 flex flex-col items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 p-1 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95"
+   695→        role="toolbar"
+   696→        aria-label="Flowchart zoom controls"
+   697→      >
+   698→        <Button
+   699→          variant="ghost"
+   700→          size="icon"
+   701→          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+   702→          aria-label="Download flowchart as PNG image"
+   703→          title="Download flowchart as PNG (2x resolution)"
+   704→          onClick={() => exportImage("png")}
+   705→        >
+   706→          <ImageDown className="h-4 w-4" />
+   707→        </Button>
+   708→        <Button
+   709→          variant="ghost"
+   710→          size="icon"
+   711→          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+   712→          aria-label="Download flowchart as SVG image"
+   713→          title="Download flowchart as SVG (vector, infinitely zoomable)"
+   714→          onClick={() => exportImage("svg")}
+   715→        >
+   716→          <FileCode2 className="h-4 w-4" />
+   717→        </Button>
+   718→        <Button
+   719→          variant="ghost"
+   720→          size="icon"
+   721→          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+   722→          aria-label="Fit the whole flowchart in view"
+   723→          title="Fit the whole flowchart in view (or double-click the canvas)"
+   724→          onClick={() => applyZoom(fitZoom())}
+   725→        >
+   726→          <Scan className="h-4 w-4" />
+   727→        </Button>
+   728→        <Button
+   729→          variant="ghost"
+   730→          size="icon"
+   731→          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+   732→          aria-label="Zoom in"
+   733→          title="Zoom in (Ctrl + scroll)"
+   734→          onClick={() => applyZoom(zoomRef.current * ZOOM_STEP)}
+   735→          disabled={zoom >= MAX_ZOOM - 1e-9}
+   736→        >
+   737→          <Plus className="h-4 w-4" />
+   738→        </Button>
+   739→        <button
+   740→          type="button"
+   741→          onClick={() => applyZoom(1)}
+   742→          className="w-10 rounded-md py-0.5 text-center text-[11px] font-semibold text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+   743→          title="Reset zoom to 100%"
+   744→          aria-label="Reset zoom"
+   745→        >
+   746→          {Math.round(zoom * 100)}%
+   747→        </button>
+   748→        <Button
+   749→          variant="ghost"
+   750→          size="icon"
+   751→          className="h-8 w-8 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+   752→          aria-label="Zoom out"
+   753→          title="Zoom out (Ctrl + scroll)"
+   754→          onClick={() => applyZoom(zoomRef.current / ZOOM_STEP)}
+   755→          disabled={zoom <= MIN_ZOOM + 1e-9}
+   756→        >
+   757→          <Minus className="h-4 w-4" />
+   758→        </Button>
+   759→      </div>
+   760→    </div>
+   761→  );
+   762→}
+   763→
+   764→export type { FlowNode };
+   765→

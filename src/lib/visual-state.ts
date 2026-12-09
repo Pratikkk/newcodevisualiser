@@ -5,6 +5,12 @@
 //  - the traversed-edge trail (which connections the execution has taken)
 // Computed from the step trace up to the current step, so scrubbing backwards
 // in time also rewinds the badges and the trail.
+//
+// The aggregate pass is CACHED: during forward playback the aggregates are
+// extended incrementally from the previous step (O(1) per step) instead of
+// re-scanning the whole trace on every playback tick. Rewinding past the
+// cached position triggers a one-off full rebuild. Cache lives in a WeakMap
+// keyed by the steps array, so a new run starts fresh automatically.
 // ---------------------------------------------------------------------------
 
 import { ExecStep } from "./interpreter/interpreter";
@@ -45,36 +51,101 @@ function descTail(desc: string): string | null {
 const mapEnd = (id: string, flow?: Flowchart): string =>
   id === "__end__" && flow ? flow.mainEndId : id;
 
+// incremental aggregate cache, keyed by the steps array identity
+interface AggregateEntry {
+  stepIdx: number; // last step index consumed
+  flow: Flowchart | undefined;
+  visits: Map<string, number>;
+  lastDecision: Map<string, boolean>;
+  lastTail: Map<string, string>;
+  lastOut: Map<string, string>;
+  /** decision node id → count of true evaluations (loop iteration counters) */
+  trueEvals: Map<string, number>;
+  traversedEdges: Set<string>;
+  lastEdgeId: string | null;
+  byPair: Map<string, string[]>;
+}
+
+const aggregateCache = new WeakMap<ExecStep[], AggregateEntry>();
+
+function consumeStep(entry: AggregateEntry, steps: ExecStep[], flow: Flowchart | undefined, i: number): void {
+  const s = steps[i];
+  if (!s) return;
+  const id = mapEnd(s.nodeId, flow);
+  entry.visits.set(id, (entry.visits.get(id) ?? 0) + 1);
+  if (typeof s.decisionValue === "boolean") {
+    entry.lastDecision.set(id, s.decisionValue);
+    if (s.decisionValue === true) entry.trueEvals.set(id, (entry.trueEvals.get(id) ?? 0) + 1);
+  }
+  if (s.output) entry.lastOut.set(id, s.output);
+  const tail = descTail(s.desc);
+  if (tail) entry.lastTail.set(id, tail);
+
+  // traversed edge for the transition into this step
+  if (i > 0) {
+    const prev = mapEnd(steps[i - 1].nodeId, flow);
+    if (id !== prev) {
+      const eids = entry.byPair.get(`${prev}->${id}`) ?? [];
+      for (const eid of eids) entry.traversedEdges.add(eid);
+      if (eids.length > 0) entry.lastEdgeId = eids[0];
+    }
+  }
+}
+
+function buildAggregates(steps: ExecStep[], end: number, flow: Flowchart | undefined, prev?: AggregateEntry): AggregateEntry {
+  const entry: AggregateEntry =
+    prev && prev.stepIdx < end && prev.flow === flow
+      ? prev
+      : {
+          stepIdx: -1,
+          flow,
+          visits: new Map(),
+          lastDecision: new Map(),
+          lastTail: new Map(),
+          lastOut: new Map(),
+          trueEvals: new Map(),
+          traversedEdges: new Set<string>(),
+          lastEdgeId: null,
+          byPair: buildByPair(flow),
+        };
+  // byPair may need rebuilding when the flow changed between entries
+  if (prev && prev.flow !== flow) entry.byPair = buildByPair(flow);
+  for (let i = Math.max(0, entry.stepIdx + 1); i <= end; i++) consumeStep(entry, steps, flow, i);
+  entry.stepIdx = end;
+  return entry;
+}
+
+function buildByPair(flow: Flowchart | undefined): Map<string, string[]> {
+  const byPair = new Map<string, string[]>();
+  if (flow) {
+    for (const e of flow.edges) {
+      const key = `${e.from}->${e.to}`;
+      const arr = byPair.get(key);
+      if (arr) arr.push(e.id);
+      else byPair.set(key, [e.id]);
+    }
+  }
+  return byPair;
+}
+
 export function computeVisualState(
   steps: ExecStep[],
   stepIdx: number,
   flow?: Flowchart,
 ): VisualState {
-  const badges = new Map<string, NodeBadge[]>();
-  const traversedEdges = new Set<string>();
-
-  if (steps.length === 0) return { badges, traversedEdges, lastEdgeId: null };
-
-  const end = Math.min(stepIdx, steps.length - 1);
-
-  // ---- pass 1: per-node aggregates from the executed steps -----------------
-  const visits = new Map<string, number>();
-  const lastDecision = new Map<string, boolean>();
-  const lastTail = new Map<string, string>();
-  const lastOut = new Map<string, string>();
-
-  for (let i = 0; i <= end; i++) {
-    const s = steps[i];
-    if (!s) continue;
-    const id = mapEnd(s.nodeId, flow);
-    visits.set(id, (visits.get(id) ?? 0) + 1);
-    if (typeof s.decisionValue === "boolean") lastDecision.set(id, s.decisionValue);
-    if (s.output) lastOut.set(id, s.output);
-    const tail = descTail(s.desc);
-    if (tail) lastTail.set(id, tail);
+  if (steps.length === 0) {
+    return { badges: new Map(), traversedEdges: new Set(), lastEdgeId: null };
   }
 
-  // ---- loop decision ids: decision nodes that receive a loop-back edge -----
+  const end = Math.min(Math.max(0, stepIdx), steps.length - 1);
+  const cached = aggregateCache.get(steps);
+  const entry = buildAggregates(steps, end, flow, cached);
+  aggregateCache.set(steps, entry);
+
+  // ---- badges from the (cached) per-node aggregates ------------------------
+  const badges = new Map<string, NodeBadge[]>();
+
+  // loop decision ids: decision nodes that receive a loop-back edge
   const loopDecisions = new Set<string>();
   if (flow) {
     for (const e of flow.edges) {
@@ -86,60 +157,33 @@ export function computeVisualState(
     if (list.length > 0) badges.set(id, list);
   };
 
-  for (const [id, n] of visits) {
+  for (const [id] of entry.visits) {
     const kind = flow?.nodes.get(id)?.kind;
 
     if (kind === "decision") {
       const list: NodeBadge[] = [];
       if (loopDecisions.has(id)) {
-        // iterations completed = number of true evaluations so far
-        let iters = 0;
-        for (let i = 0; i <= end; i++) {
-          const s = steps[i];
-          if (s && mapEnd(s.nodeId, flow) === id && s.decisionValue === true) iters++;
-        }
-        list.push({ text: `iter ${iters}`, tone: "count" });
+        // iterations completed = number of true evaluations so far (cached incrementally)
+        list.push({ text: `iter ${entry.trueEvals.get(id) ?? 0}`, tone: "count" });
       }
-      const dec = lastDecision.get(id);
+      const dec = entry.lastDecision.get(id);
       if (typeof dec === "boolean") list.push({ text: dec ? "true" : "false", tone: dec ? "true" : "false" });
       setBadges(id, list);
       continue;
     }
 
     if (kind === "io") {
-      const out = lastOut.get(id);
+      const out = entry.lastOut.get(id);
       if (out) setBadges(id, [{ text: truncate(out), tone: "out" }]);
       continue;
     }
 
     // process / return / others: show the last computed value
     if (kind !== "start" && kind !== "end" && kind !== "join") {
-      const tail = lastTail.get(id);
+      const tail = entry.lastTail.get(id);
       if (tail) setBadges(id, [{ text: truncate(tail), tone: "value" }]);
     }
   }
 
-  // ---- pass 2: traversed edges (consecutive node transitions) --------------
-  let lastEdgeId: string | null = null;
-  if (flow) {
-    const byPair = new Map<string, string[]>();
-    for (const e of flow.edges) {
-      const key = `${e.from}->${e.to}`;
-      const arr = byPair.get(key);
-      if (arr) arr.push(e.id);
-      else byPair.set(key, [e.id]);
-    }
-    let prev = mapEnd(steps[0].nodeId, flow);
-    for (let i = 1; i <= end; i++) {
-      const cur = mapEnd(steps[i].nodeId, flow);
-      if (cur !== prev) {
-        const eids = byPair.get(`${prev}->${cur}`) ?? [];
-        for (const eid of eids) traversedEdges.add(eid);
-        if (eids.length > 0) lastEdgeId = eids[0];
-      }
-      prev = cur;
-    }
-  }
-
-  return { badges, traversedEdges, lastEdgeId };
+  return { badges, traversedEdges: entry.traversedEdges, lastEdgeId: entry.lastEdgeId };
 }

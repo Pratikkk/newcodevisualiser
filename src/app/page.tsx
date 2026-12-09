@@ -20,6 +20,7 @@ import { buildShareUrl, decodeShare } from "@/lib/share";
 import { buildReportMarkdown, downloadMarkdown } from "@/lib/report";
 import { analyzeComplexity, ComplexityReport } from "@/lib/complexity";
 import { computeVisualState } from "@/lib/visual-state";
+import { STEP_FILTERS, StepFilterKey, applyStepFilter, nearestFiltered } from "@/lib/graph-scale";
 import { classifyStepSound, sfx } from "@/lib/sounds";
 import { copyText, downloadText } from "@/lib/csv";
 import { loadSrs, reviewStats } from "@/lib/srs";
@@ -287,6 +288,8 @@ export default function Home() {
   const [predScore, setPredScore] = useState({ correct: 0, wrong: 0, streak: 0, best: 0 });
   const [breakpoints, setBreakpoints] = useState<Set<number>>(new Set());
   const [pausedByBreakpoint, setPausedByBreakpoint] = useState(false);
+  // trace filter: which kinds of steps next/prev/play land on ("all" = every step)
+  const [stepFilter, setStepFilter] = useState<StepFilterKey>("all");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const { setTheme } = useTheme();
@@ -414,6 +417,12 @@ export default function Home() {
 
   const steps = useMemo(() => result?.steps ?? [], [result]);
   const flow = result?.flow;
+  // trace-filter navigation: indices of the steps the filter lets through
+  // (memoized per [steps, filter, flow] — never recomputed per playback step)
+  const filteredStepIdxs = useMemo(
+    () => applyStepFilter(steps, stepFilter, flow ?? undefined),
+    [steps, stepFilter, flow],
+  );
   const currentStep = steps.length > 0 ? steps[Math.min(stepIdx, steps.length - 1)] : null;
 
   /** Render a RawTraceDoc captured by a real (WASM or server) run. */
@@ -705,11 +714,12 @@ export default function Home() {
 
   // playback (paused while a prediction is pending or predict mode is on;
   // pauses automatically when the next step hits a breakpoint; restarts
-  // from step 0 when loop playback is enabled)
+  // from step 0 when loop playback is enabled; respects the trace filter)
   useEffect(() => {
     if (!playing || predictMode || steps.length === 0) return;
     const t = setTimeout(() => {
-      let next = stepIdx + 1;
+      const filteredNext = nearestFiltered(filteredStepIdxs, stepIdx, 1);
+      let next = filteredNext ?? stepIdx + 1;
       if (next > steps.length - 1) {
         if (loop) {
           next = 0;
@@ -725,7 +735,7 @@ export default function Home() {
       }
     }, speedMs);
     return () => clearTimeout(t);
-  }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode, loop]);
+  }, [playing, stepIdx, steps, speedMs, breakpoints, predictMode, loop, filteredStepIdxs]);
 
   // voice narration: speak each step description (and its output) as it appears
   useEffect(() => {
@@ -842,10 +852,12 @@ export default function Home() {
   const hasNextOutput = outputIdxs.some((i) => i > clampedStepIdx);
   const hasPrevOutput = outputIdxs.some((i) => i < clampedStepIdx);
 
-  // step-forward request: goes through the prediction gate when predict mode is on
+  // step-forward request: goes through the prediction gate when predict mode is on;
+  // lands on the next step matching the trace filter (skips in between)
   const requestNext = useCallback(() => {
     if (steps.length === 0) return;
-    const nextIdx = Math.min(stepIdx + 1, steps.length - 1);
+    const nf = nearestFiltered(filteredStepIdxs, stepIdx, 1);
+    const nextIdx = Math.min(nf ?? stepIdx + 1, steps.length - 1);
     if (nextIdx === stepIdx) return;
     if (predictMode && !pendingQ) {
       const q = makePrediction(steps, stepIdx, flow);
@@ -857,7 +869,16 @@ export default function Home() {
     }
     stop();
     setStepIdx(nextIdx);
-  }, [steps, stepIdx, flow, predictMode, pendingQ, stop]);
+  }, [steps, stepIdx, flow, predictMode, pendingQ, stop, filteredStepIdxs]);
+
+  // step-backward request: lands on the previous step matching the trace filter
+  const requestPrev = useCallback(() => {
+    if (steps.length === 0 || stepIdx <= 0) return;
+    const pf = nearestFiltered(filteredStepIdxs, Math.min(stepIdx, steps.length - 1), -1);
+    if (pf == null) return;
+    stop();
+    setStepIdx(pf);
+  }, [steps.length, stepIdx, filteredStepIdxs, stop]);
 
   const resolvePrediction = (correct: boolean) => {
     const streak = correct ? predScore.streak + 1 : 0;
@@ -897,8 +918,12 @@ export default function Home() {
         }
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        stop();
-        setStepIdx((i) => Math.max(i - (e.shiftKey ? 5 : 1), 0));
+        if (e.shiftKey) {
+          stop();
+          setStepIdx((i) => Math.max(i - 5, 0));
+        } else {
+          requestPrev();
+        }
       } else if (e.key === " ") {
         e.preventDefault();
         if (predictMode) return;
@@ -954,7 +979,7 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [requestNext, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx, narrate]);
+  }, [requestNext, requestPrev, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx, narrate]);
 
   const activeNodeId = useMemo(() => {
     if (!currentStep || !flow) return null;
@@ -1998,6 +2023,35 @@ export default function Home() {
                     )}
                   </div>
 
+                  {/* trace filter chips — next/prev/play land on matching steps only */}
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Trace step filter">
+                    <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">Trace filter:</span>
+                    {STEP_FILTERS.map((f) => (
+                      <button
+                        key={f.key}
+                        type="button"
+                        onClick={() => {
+                          stop();
+                          setStepFilter(f.key);
+                        }}
+                        title={f.hint}
+                        aria-pressed={stepFilter === f.key}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          stepFilter === f.key
+                            ? "bg-emerald-600 text-white"
+                            : "border border-zinc-200 bg-white text-zinc-600 hover:border-emerald-300 hover:text-emerald-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-emerald-700 dark:hover:text-emerald-400"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                    {stepFilter !== "all" && steps.length > 0 && (
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400" role="status">
+                        {filteredStepIdxs.length} of {steps.length} steps match
+                      </span>
+                    )}
+                  </div>
+
                   {/* controls */}
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-1">
@@ -2017,10 +2071,7 @@ export default function Home() {
                         variant="outline"
                         size="icon"
                         className="h-11 w-11"
-                        onClick={() => {
-                          stop();
-                          setStepIdx((i) => Math.max(i - 1, 0));
-                        }}
+                        onClick={requestPrev}
                         disabled={stepIdx <= 0}
                         aria-label="Previous step"
                       >

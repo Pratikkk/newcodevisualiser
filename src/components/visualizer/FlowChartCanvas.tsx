@@ -3,12 +3,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { useReducedMotion } from "framer-motion";
-import { Minus, Plus, Scan, ImageDown, FileCode2 } from "lucide-react";
+import {
+  Minus,
+  Plus,
+  Scan,
+  ImageDown,
+  FileCode2,
+  Search,
+  ChevronUp,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Crosshair,
+  X,
+} from "lucide-react";
 import { COL_W, FlowNode, Flowchart, ROW_H } from "@/lib/interpreter";
 import { NodeBadge, VisualState } from "@/lib/visual-state";
 import { exportFlowchartImage } from "@/lib/export-image";
+import {
+  buildCollapsedView,
+  deriveGraphIndex,
+  deriveLoopFrames,
+  searchNodes,
+  LoopFrame,
+} from "@/lib/graph-scale";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface Geom {
   cx: number;
@@ -261,6 +289,22 @@ const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 1.25;
 
+/** below this node count, render everything (virtualization not worth it) */
+const VIRTUALIZE_THRESHOLD = 400;
+/** viewport margin (graph px) around the visible rect for rendering */
+const VP_MARGIN = 240;
+/** minimum node count before the minimap appears */
+const MINIMAP_MIN_NODES = 40;
+
+interface ViewRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const INITIAL_VP: ViewRect = { x0: 0, y0: 0, x1: 100000, y1: 100000 };
+
 export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId, onSelect, visual }: Props) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -273,9 +317,209 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
   const zoomRef = useRef(1);
   const panStart = useRef<{ x: number; y: number; sl: number; st: number } | null>(null);
 
+  // ---- scalability state -------------------------------------------------
+  const [collapsedFrames, setCollapsedFrames] = useState<Set<string>>(new Set());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchCursor, setSearchCursor] = useState(0);
+  const [sectionValue, setSectionValue] = useState<string>("");
+  const [vp, setVp] = useState<ViewRect>(INITIAL_VP);
+  const [exporting, setExporting] = useState(false);
+  const vpRaf = useRef<number | null>(null);
+
   useEffect(() => {
     zoomRef.current = zoom;
   }, [zoom]);
+
+  // reset per-flow transient state when a new flowchart arrives
+  useEffect(() => {
+    setCollapsedFrames(new Set());
+    setSearchQuery("");
+    setSearchCursor(0);
+    setSectionValue("");
+    setVp(INITIAL_VP);
+  }, [flow]);
+
+  // ---- derived graph state (memoized per flow / collapse change only) -----
+  const index = useMemo(() => deriveGraphIndex(flow), [flow]);
+  const frames = useMemo(() => deriveLoopFrames(flow, index), [flow, index]);
+  const view = useMemo(
+    () => buildCollapsedView(flow, index, frames, collapsedFrames),
+    [flow, index, frames, collapsedFrames],
+  );
+
+  // active/visited ids remapped through collapsed frame proxies so playback
+  // inside a hidden loop body still highlights the collapsed summary node
+  const activeVisible = useMemo(() => {
+    if (!activeNodeId) return null;
+    return view.hiddenToProxy.get(activeNodeId) ?? activeNodeId;
+  }, [activeNodeId, view]);
+  const visitedVisible = useMemo(() => {
+    const s = new Set<string>();
+    for (const id of visitedIds) s.add(view.hiddenToProxy.get(id) ?? id);
+    return s;
+  }, [visitedIds, view]);
+
+  const sectionMap = useMemo(() => {
+    const m = new Map<string, { startY: number; label: string; kind: string }>();
+    for (const s of flow.sections) m.set(s.id, s);
+    return m;
+  }, [flow]);
+
+  const geomOf = useMemo(() => {
+    const m = new Map<string, Geom>();
+    for (const node of view.nodes) {
+      const sec = sectionMap.get(node.section)!;
+      const size = SIZES[node.kind] ?? SIZES.process;
+      const cx = node.col * COL_W + COL_W / 2;
+      const cy = sec.startY + node.row * ROW_H + ROW_H / 2;
+      m.set(node.id, {
+        cx,
+        cy,
+        w: size.w,
+        h: size.h,
+        top: cy - size.h / 2,
+        bottom: cy + size.h / 2,
+        left: cx - size.w / 2,
+        right: cx + size.w / 2,
+      });
+    }
+    return m;
+  }, [view, sectionMap]);
+
+  // dashed body rects for expanded (non-collapsed, visible) frames
+  const frameBoxes = useMemo(() => {
+    const boxes: { frame: LoopFrame; x0: number; y0: number; x1: number; y1: number }[] = [];
+    for (const f of view.expandedFrames) {
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const id of f.memberIds) {
+        const g = geomOf.get(id);
+        if (!g) continue;
+        x0 = Math.min(x0, g.left);
+        y0 = Math.min(y0, g.top);
+        x1 = Math.max(x1, g.right);
+        y1 = Math.max(y1, g.bottom);
+      }
+      if (isFinite(x0)) {
+        boxes.push({ frame: f, x0: x0 - 14, y0: y0 - 28, x1: x1 + 14, y1: y1 + 14 });
+      }
+    }
+    return boxes;
+  }, [view.expandedFrames, geomOf]);
+
+  // node search over ALL nodes — matches hidden inside collapsed frames
+  // auto-expand their frame when navigated to (see effect below)
+  const allIdSet = useMemo(() => new Set(index.nodeList.map((n) => n.id)), [index]);
+  const searchHits = useMemo(
+    () => searchNodes(index, searchQuery, allIdSet),
+    [index, searchQuery, allIdSet],
+  );
+  const searchHitIds = useMemo(() => new Set(searchHits.map((n) => n.id)), [searchHits]);
+
+  const totalHeight = useMemo(() => {
+    const last = flow.sections[flow.sections.length - 1];
+    return last ? last.startY + last.height + 16 : 400;
+  }, [flow]);
+  const totalWidth = useMemo(() => Math.max(680, ...flow.sections.map((s) => s.cols * COL_W)), [flow]);
+
+  // ---- viewport tracking for virtualization ------------------------------
+  const updateVp = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const z = zoomRef.current;
+    setVp((prev) => {
+      const next: ViewRect = {
+        x0: el.scrollLeft / z,
+        y0: el.scrollTop / z,
+        x1: (el.scrollLeft + el.clientWidth) / z,
+        y1: (el.scrollTop + el.clientHeight) / z,
+      };
+      if (
+        Math.abs(prev.x0 - next.x0) < 4 &&
+        Math.abs(prev.y0 - next.y0) < 4 &&
+        Math.abs(prev.x1 - next.x1) < 4 &&
+        Math.abs(prev.y1 - next.y1) < 4
+      ) {
+        return prev; // avoid re-render churn from scroll jitter
+      }
+      return next;
+    });
+  }, []);
+
+  const scheduleVpUpdate = useCallback(() => {
+    if (vpRaf.current != null) return;
+    vpRaf.current = requestAnimationFrame(() => {
+      vpRaf.current = null;
+      updateVp();
+    });
+  }, [updateVp]);
+
+  // track viewport on scroll, zoom changes, container resize, and flow swaps
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onScroll = () => scheduleVpUpdate();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    const ro = new ResizeObserver(() => scheduleVpUpdate());
+    ro.observe(el);
+    scheduleVpUpdate();
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+      if (vpRaf.current != null) {
+        cancelAnimationFrame(vpRaf.current);
+        vpRaf.current = null; // allow future scheduled updates after re-mount
+      }
+    };
+  }, [scheduleVpUpdate, flow]);
+
+  useEffect(() => {
+    scheduleVpUpdate();
+  }, [zoom, scheduleVpUpdate]);
+
+  // ---- virtualized rendering sets ----------------------------------------
+  const renderAll = exporting || view.nodes.length <= VIRTUALIZE_THRESHOLD;
+
+  const visibleNodes = useMemo(() => {
+    if (renderAll) return view.nodes;
+    return view.nodes.filter((n) => {
+      const g = geomOf.get(n.id);
+      if (!g) return false;
+      return (
+        g.right >= vp.x0 - VP_MARGIN &&
+        g.left <= vp.x1 + VP_MARGIN &&
+        g.bottom >= vp.y0 - VP_MARGIN &&
+        g.top <= vp.y1 + VP_MARGIN
+      );
+    });
+  }, [view, geomOf, vp, renderAll]);
+
+  const visibleEdges = useMemo(() => {
+    if (renderAll) return view.edges;
+    return view.edges.filter((e) => {
+      const a = geomOf.get(e.from);
+      const b = geomOf.get(e.to);
+      if (!a || !b) return false;
+      const lo = Math.min(a.left, b.left) - VP_MARGIN;
+      const hi = Math.max(a.right, b.right) + VP_MARGIN;
+      const ty = Math.min(a.top, b.top) - VP_MARGIN;
+      const by = Math.max(a.bottom, b.bottom) + VP_MARGIN;
+      return hi >= vp.x0 && lo <= vp.x1 && by >= vp.y0 && ty <= vp.y1;
+    });
+  }, [view, geomOf, vp, renderAll]);
+
+  // zoom level that fits the whole flowchart inside the visible container
+  const fitZoom = useCallback((): number => {
+    const el = containerRef.current;
+    if (!el) return 1;
+    const z = Math.min(
+      (el.clientWidth - 24) / totalWidth,
+      (el.clientHeight - 24) / totalHeight,
+    );
+    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+  }, [totalWidth, totalHeight]);
 
   const applyZoom = useCallback((nzRaw: number, anchor?: { x: number; y: number }) => {
     const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nzRaw));
@@ -336,26 +580,124 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
     setPanning(false);
   };
 
-  // export the flowchart as a PNG / SVG image (theme-aware background)
+  // ---- navigation helpers -------------------------------------------------
+  const scrollToGraphPoint = useCallback(
+    (gx: number, gy: number, behavior: ScrollBehavior = "smooth") => {
+      const el = containerRef.current;
+      if (!el) return;
+      const z = zoomRef.current;
+      el.scrollTo({
+        top: Math.max(0, gy * z - el.clientHeight / 2),
+        left: Math.max(0, gx * z - el.clientWidth / 2),
+        behavior,
+      });
+    },
+    [],
+  );
+
+  const scrollToSection = useCallback(
+    (sectionId: string) => {
+      const sec = flow.sections.find((s) => s.id === sectionId);
+      if (!sec) return;
+      scrollToGraphPoint(0, sec.startY + 10);
+    },
+    [flow, scrollToGraphPoint],
+  );
+
+  // auto-scroll the container so the active node is centered (respects frames:
+  // an active node hidden inside a collapsed frame scrolls to its proxy)
+  useEffect(() => {
+    if (!activeVisible) return;
+    const g = geomOf.get(activeVisible);
+    if (!g) return;
+    scrollToGraphPoint(g.cx, g.cy);
+  }, [activeVisible, geomOf, scrollToGraphPoint]);
+
+  // keep the current search hit in view; if the hit is hidden inside a
+  // collapsed loop frame, expand that frame first (scroll lands on its proxy,
+  // which sits at the body position, so the hit is in view right after)
+  useEffect(() => {
+    if (searchHits.length === 0) return;
+    const node = searchHits[Math.min(searchCursor, searchHits.length - 1)];
+    let targetId = node.id;
+    if (view.hiddenIds.has(node.id)) {
+      const frame = frames.find((fr) => fr.memberIds.includes(node.id));
+      if (frame) {
+        targetId = `proxy:${frame.decisionId}`;
+        if (collapsedFrames.has(frame.id)) {
+          setCollapsedFrames((prev) => {
+            const next = new Set(prev);
+            next.delete(frame.id);
+            return next;
+          });
+        }
+      }
+    }
+    const g = geomOf.get(targetId);
+    if (g) scrollToGraphPoint(g.cx, g.cy);
+  }, [searchCursor, searchHits, view.hiddenIds, frames, collapsedFrames, geomOf, scrollToGraphPoint]);
+
+  const cycleSearch = useCallback(
+    (dir: 1 | -1) => {
+      if (searchHits.length === 0) return;
+      setSearchCursor((c) => {
+        const n = searchHits.length;
+        return dir === 1 ? (c + 1) % n : (c - 1 + n) % n;
+      });
+    },
+    [searchHits.length],
+  );
+
+  const toggleFrame = useCallback((frameId: string) => {
+    setCollapsedFrames((prev) => {
+      const next = new Set(prev);
+      if (next.has(frameId)) next.delete(frameId);
+      else next.add(frameId);
+      return next;
+    });
+  }, []);
+
+  const collapseAllFrames = useCallback(() => {
+    setCollapsedFrames((prev) => (prev.size >= frames.length ? new Set() : new Set(frames.map((f) => f.id))));
+  }, [frames]);
+
+  const focusActiveSection = useCallback(() => {
+    if (!activeVisible) return;
+    const node = view.nodes.find((n) => n.id === activeVisible);
+    if (node) scrollToSection(node.section);
+  }, [activeVisible, view.nodes, scrollToSection]);
+
+  // ---- export (renders the FULL graph offscreen first) --------------------
   const exportImage = useCallback(
     (format: "png" | "svg") => {
-      const svg = svgRef.current;
-      if (!svg) return;
-      const background = isDark ? "#18181b" : "#ffffff";
-      const filename = format === "png" ? "flowchart.png" : "flowchart.svg";
-      exportFlowchartImage(svg, format, filename, background)
-        .then(() => {
-          toast({
-            title: format === "png" ? "PNG downloaded" : "SVG downloaded",
-            description: `${filename} captures the flowchart exactly as it looks now.`,
-          });
-        })
-        .catch(() => {
-          toast({
-            title: "Export failed",
-            description: "Your browser blocked the image download. Try a different browser.",
-          });
-        });
+      setExporting(true);
+      // double rAF: let React paint the full (unvirtualized) graph before capture
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const svg = svgRef.current;
+          try {
+            if (svg) {
+              const background = isDark ? "#18181b" : "#ffffff";
+              const filename = format === "png" ? "flowchart.png" : "flowchart.svg";
+              exportFlowchartImage(svg, format, filename, background)
+                .then(() => {
+                  toast({
+                    title: format === "png" ? "PNG downloaded" : "SVG downloaded",
+                    description: `${filename} captures the flowchart exactly as it looks now.`,
+                  });
+                })
+                .catch(() => {
+                  toast({
+                    title: "Export failed",
+                    description: "Your browser blocked the image download. Try a different browser.",
+                  });
+                });
+            }
+          } finally {
+            setExporting(false);
+          }
+        }),
+      );
     },
     [isDark, toast],
   );
@@ -371,88 +713,190 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
     return () => window.removeEventListener("cv-export-flowchart", onExport);
   }, [exportImage]);
 
-  const sectionMap = useMemo(() => {
-    const m = new Map<string, { startY: number; label: string; kind: string }>();
-    for (const s of flow.sections) m.set(s.id, s);
-    return m;
-  }, [flow]);
+  // ---- minimap -------------------------------------------------------------
+  const showMinimap = view.nodes.length >= MINIMAP_MIN_NODES;
+  // non-uniform fit: tall/wide graphs squash into a fixed box (classic minimap)
+  const MM_W = 150;
+  const MM_H = 170;
+  const mmSx = totalWidth > 0 ? MM_W / totalWidth : 1;
+  const mmSy = totalHeight > 0 ? MM_H / totalHeight : 1;
+  const mmDots = useMemo(() => {
+    if (!showMinimap || view.nodes.length > 1200) return [];
+    return view.nodes.map((n) => {
+      const g = geomOf.get(n.id)!;
+      return { id: n.id, x: g.cx * mmSx, y: g.cy * mmSy };
+    });
+  }, [showMinimap, view.nodes, geomOf, mmSx, mmSy]);
 
-  const geomOf = useMemo(() => {
-    const m = new Map<string, Geom>();
-    for (const node of flow.nodes.values()) {
-      const sec = sectionMap.get(node.section)!;
-      const size = SIZES[node.kind] ?? SIZES.process;
-      const cx = node.col * COL_W + COL_W / 2;
-      const cy = sec.startY + node.row * ROW_H + ROW_H / 2;
-      m.set(node.id, {
-        cx,
-        cy,
-        w: size.w,
-        h: size.h,
-        top: cy - size.h / 2,
-        bottom: cy + size.h / 2,
-        left: cx - size.w / 2,
-        right: cx + size.w / 2,
+  const minimapNav = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const gx = (e.clientX - rect.left) / mmSx;
+      const gy = (e.clientY - rect.top) / mmSy;
+      const z = zoomRef.current;
+      el.scrollTo({
+        top: Math.max(0, gy * z - el.clientHeight / 2),
+        left: Math.max(0, gx * z - el.clientWidth / 2),
       });
-    }
-    return m;
-  }, [flow, sectionMap]);
+    },
+    [mmSx, mmSy],
+  );
 
-  const totalHeight = useMemo(() => {
-    const last = flow.sections[flow.sections.length - 1];
-    return last ? last.startY + last.height + 16 : 400;
-  }, [flow]);
-  const totalWidth = useMemo(() => Math.max(680, ...flow.sections.map((s) => s.cols * COL_W)), [flow]);
-
-  // zoom level that fits the whole flowchart inside the visible container
-  const fitZoom = useCallback((): number => {
-    const el = containerRef.current;
-    if (!el) return 1;
-    const z = Math.min(
-      (el.clientWidth - 24) / totalWidth,
-      (el.clientHeight - 24) / totalHeight,
-    );
-    return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
-  }, [totalWidth, totalHeight]);
-
-  // auto-scroll the container so the active node is centered
-  useEffect(() => {
-    if (!activeNodeId) return;
-    const node = flow.nodes.get(activeNodeId);
-    if (!node) return;
-    const g = geomOf.get(activeNodeId);
-    const el = containerRef.current;
-    if (!g || !el) return;
-    const targetTop = Math.max(0, g.cy * zoom - el.clientHeight / 2);
-    const targetLeft = Math.max(0, g.cx * zoom - el.clientWidth / 2);
-    el.scrollTo({ top: targetTop, left: targetLeft, behavior: "smooth" });
-  }, [activeNodeId, flow, geomOf, zoom]);
+  const toolbarVisible = index.nodeList.length >= 15 || frames.length > 0;
 
   return (
-    <div className="relative h-full w-full">
-      <div
-        ref={containerRef}
-        className={`h-full w-full overflow-auto fc-scroll ${panning ? "cursor-grabbing select-none" : ""}`}
-        role="region"
-        aria-label="Execution flowchart"
-        onDoubleClick={(e) => {
-          // double-clicking the canvas background fits the whole chart
-          if ((e.target as Element).closest('[role="button"]')) return;
-          applyZoom(fitZoom());
-        }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endPan}
-        onPointerLeave={endPan}
-      >
-        <div style={{ width: totalWidth * zoom, height: totalHeight * zoom }}>
-          <svg
-            ref={svgRef}
-            width={totalWidth}
-            height={totalHeight}
-            className="block cursor-grab"
-            style={{ transform: `scale(${zoom})`, transformOrigin: "top left" }}
+    <div className="flex h-full w-full flex-col">
+      {/* toolbar: function navigation, search, loop collapsing */}
+      {toolbarVisible && (
+        <div
+          className="flex flex-wrap items-center gap-2 border-b border-zinc-200 bg-zinc-50/80 px-2 py-1.5 dark:border-zinc-800 dark:bg-zinc-950/60"
+          role="toolbar"
+          aria-label="Flowchart navigation, search and grouping"
+        >
+          <Select
+            value={sectionValue}
+            onValueChange={(v) => {
+              setSectionValue(v);
+              scrollToSection(v);
+            }}
           >
+            <SelectTrigger className="h-8 w-[180px] shrink-0 border-zinc-300 bg-white text-xs dark:border-zinc-700 dark:bg-zinc-900" aria-label="Jump to a function or main program section">
+              <SelectValue placeholder="Jump to function…" />
+            </SelectTrigger>
+            <SelectContent>
+              {flow.sections.map((s) => (
+                <SelectItem key={s.id} value={s.id} className="text-xs">
+                  {s.kind === "main" ? "main program" : `function ${s.label}`}
+                  <span className="ml-2 text-zinc-400">{index.bySection.get(s.id)?.length ?? 0} nodes</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 shrink-0 text-zinc-600 hover:text-emerald-700 dark:text-zinc-300 dark:hover:text-emerald-400"
+            aria-label="Center view on the section containing the active step"
+            title="Center on active function"
+            onClick={focusActiveSection}
+            disabled={!activeVisible}
+          >
+            <Crosshair className="h-4 w-4" />
+          </Button>
+
+          <div className="flex min-w-[170px] flex-1 items-center gap-1">
+            <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden />
+            <Input
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchCursor(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  cycleSearch(e.shiftKey ? -1 : 1);
+                } else if (e.key === "Escape") {
+                  setSearchQuery("");
+                }
+              }}
+              placeholder="Search nodes…"
+              className="h-8 border-zinc-300 bg-white text-xs dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="Search flowchart nodes by label or line"
+            />
+            {searchQuery && (
+              <>
+                <span className="shrink-0 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400" role="status">
+                  {searchHits.length === 0 ? "0" : `${Math.min(searchCursor, searchHits.length - 1) + 1}/${searchHits.length}`}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 shrink-0"
+                  aria-label="Previous search match"
+                  onClick={() => cycleSearch(-1)}
+                  disabled={searchHits.length === 0}
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 shrink-0"
+                  aria-label="Next search match"
+                  onClick={() => cycleSearch(1)}
+                  disabled={searchHits.length === 0}
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 shrink-0"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </>
+            )}
+          </div>
+
+          {frames.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 text-xs"
+              onClick={collapseAllFrames}
+              aria-label={collapsedFrames.size >= frames.length ? "Expand all collapsed loop bodies" : "Collapse every loop body into a summary node"}
+              title={collapsedFrames.size >= frames.length ? "Expand all loop bodies" : "Collapse all loop bodies"}
+            >
+              {collapsedFrames.size >= frames.length ? (
+                <ChevronsUpDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronsDownUp className="h-3.5 w-3.5" />
+              )}
+              {collapsedFrames.size >= frames.length
+                ? "Expand loops"
+                : `Collapse loops (${frames.length})`}
+            </Button>
+          )}
+
+          {!renderAll && (
+            <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400" role="status" title="Only the nodes near the viewport are rendered for performance">
+              {visibleNodes.length}/{view.nodes.length} nodes drawn
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={containerRef}
+          className={`h-full w-full overflow-auto fc-scroll ${panning ? "cursor-grabbing select-none" : ""}`}
+          role="region"
+          aria-label="Execution flowchart"
+          onDoubleClick={(e) => {
+            // double-clicking the canvas background fits the whole chart
+            if ((e.target as Element).closest('[role="button"]')) return;
+            applyZoom(fitZoom());
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endPan}
+          onPointerLeave={endPan}
+        >
+          <div style={{ width: totalWidth * zoom, height: totalHeight * zoom }}>
+            <svg
+              ref={svgRef}
+              width={totalWidth}
+              height={totalHeight}
+              className="block cursor-grab"
+              style={{ transform: `scale(${zoom})`, transformOrigin: "top left" }}
+            >
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M 0 0 L 10 5 L 0 10 z" fill={isDark ? "#52525b" : "#a8a29e"} />
@@ -484,14 +928,48 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
           </g>
         ))}
 
+        {/* expanded loop-frame bodies (dashed group rects, behind everything) */}
+        {frameBoxes.map(({ frame, x0, y0, x1, y1 }) => (
+          <g key={`frame-${frame.id}`}>
+            <rect
+              x={x0}
+              y={y0}
+              width={x1 - x0}
+              height={y1 - y0}
+              rx={12}
+              fill={isDark ? "rgba(245,158,11,0.05)" : "rgba(245,158,11,0.06)"}
+              stroke={isDark ? "#a16207" : "#f59e0b"}
+              strokeDasharray="7 5"
+              strokeWidth={1.4}
+              pointerEvents="none"
+            />
+            {/* clickable header collapses the frame */}
+            <g
+              role="button"
+              tabIndex={0}
+              aria-label={`Collapse loop body (${frame.memberIds.length} nodes): ${frame.label}`}
+              onClick={() => toggleFrame(frame.id)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") toggleFrame(frame.id);
+              }}
+              className="cursor-pointer"
+            >
+              <rect x={x0} y={y0 - 2} width={Math.min(230, x1 - x0)} height={18} rx={6} fill="transparent" />
+              <text x={x0 + 6} y={y0 + 11} fontSize={10.5} fontWeight={600} fill={isDark ? "#fbbf24" : "#b45309"}>
+                loop · {frame.memberIds.length} nodes · click to collapse
+              </text>
+            </g>
+          </g>
+        ))}
+
         {/* edges */}
-        {flow.edges.map((edge) => {
+        {visibleEdges.map((edge) => {
           const from = geomOf.get(edge.from);
           const to = geomOf.get(edge.to);
           if (!from || !to) return null;
           const { d, lp } = edgeGeometry(edge, from, to);
           const isActive =
-            (activeNodeId != null && (edge.from === activeNodeId || edge.to === activeNodeId)) ?? false;
+            (activeVisible != null && (edge.from === activeVisible || edge.to === activeVisible)) ?? false;
           const isLast = visual?.lastEdgeId === edge.id;
           const isTrail =
             !isActive && visual?.traversedEdges.has(edge.id) === true &&
@@ -558,7 +1036,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         {(() => {
           if (reducedMotion) return null;
           const lastId = visual?.lastEdgeId;
-          if (!lastId || !flow.edges.some((e) => e.id === lastId)) return null;
+          if (!lastId || !visibleEdges.some((e) => e.id === lastId)) return null;
           return (
             <g aria-hidden className="pointer-events-none">
               <circle r={4.5} fill="#059669" stroke={isDark ? "#18181b" : "#ffffff"} strokeWidth={1.2}>
@@ -576,11 +1054,15 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         })()}
 
         {/* nodes */}
-        {[...flow.nodes.values()].map((node) => {
+        {visibleNodes.map((node) => {
           const g = geomOf.get(node.id)!;
-          const active = node.id === activeNodeId;
-          const visited = visitedIds.has(node.id) && !active;
+          const isProxy = view.proxyIds.has(node.id);
+          const active = node.id === activeVisible;
+          const visited = visitedVisible.has(node.id) && !active;
           const selected = node.id === selectedNodeId;
+          const searchHit = searchHitIds.has(node.id);
+          const currentHit =
+            searchHits.length > 0 && searchHits[Math.min(searchCursor, searchHits.length - 1)]?.id === node.id;
           const c = nodeFill(node.kind, active, visited, isDark);
           const lines = wrapLabel(node.label, node.kind === "decision" ? 17 : 22);
           const lineH = 15;
@@ -624,8 +1106,9 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                 height={g.h}
                 rx={node.kind === "break" || node.kind === "continue" ? 10 : 8}
                 fill={c.fill}
-                stroke={c.stroke}
-                strokeWidth={active || selected ? 2.5 : 1.5}
+                stroke={isProxy ? "#f59e0b" : searchHit ? "#d97706" : c.stroke}
+                strokeDasharray={isProxy ? "6 3" : undefined}
+                strokeWidth={active || selected || isProxy || currentHit ? 2.5 : 1.5}
               />
             );
           }
@@ -643,6 +1126,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
                   fontWeight={active ? 700 : 500}
                   className="pointer-events-none select-none"
                   fill={c.text}
+                  fontStyle={isProxy ? "italic" : undefined}
                   fontFamily="var(--font-geist-mono), ui-monospace, monospace"
                 >
                   {ln}
@@ -685,9 +1169,87 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
             </g>
           );
         })}
+
+        {/* current search hit ring */}
+        {(() => {
+          if (searchHits.length === 0) return null;
+          const node = searchHits[Math.min(searchCursor, searchHits.length - 1)];
+          const g = geomOf.get(node.id);
+          if (!g) return null;
+          return (
+            <rect
+              x={g.left - 7}
+              y={g.top - 7}
+              width={g.w + 14}
+              height={g.h + 14}
+              rx={10}
+              fill="none"
+              stroke="#d97706"
+              strokeWidth={2}
+              strokeDasharray="4 3"
+              pointerEvents="none"
+            />
+          );
+        })()}
           </svg>
         </div>
       </div>
+
+      {/* minimap: overview + viewport window (appears on larger graphs) */}
+      {showMinimap && (
+        <div
+          className="absolute bottom-3 left-3 z-10 overflow-hidden rounded-lg border border-zinc-200 bg-white/95 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95"
+          style={{ width: MM_W + 8, height: MM_H + 8 }}
+          role="region"
+          aria-label="Flowchart minimap — click or drag to navigate"
+          title="Minimap — click or drag to navigate"
+        >
+          <div
+            className="h-full w-full cursor-crosshair"
+            onPointerDown={(e) => {
+              (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+              minimapNav(e);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons & 1) minimapNav(e);
+            }}
+          >
+            <svg width={MM_W} height={MM_H} className="pointer-events-none block">
+              {flow.sections.map((sec) => (
+                <rect
+                  key={`mm-sec-${sec.id}`}
+                  x={0}
+                  y={sec.startY * mmSy}
+                  width={MM_W}
+                  height={Math.max(1, sec.height * mmSy)}
+                  fill={isDark ? "#3f3f4622" : "#e7e5e455"}
+                  stroke={isDark ? "#52525b88" : "#d6d3d1"}
+                  strokeWidth={0.5}
+                />
+              ))}
+              {mmDots.map((d) => (
+                <circle
+                  key={`mm-dot-${d.id}`}
+                  cx={d.x}
+                  cy={d.y}
+                  r={2}
+                  fill={visual?.badges.has(d.id) ? "#059669" : isDark ? "#71717a" : "#a8a29e"}
+                />
+              ))}
+              <rect
+                x={vp.x0 * mmSx}
+                y={vp.y0 * mmSy}
+                width={Math.max(2, (vp.x1 - vp.x0) * mmSx)}
+                height={Math.max(2, (vp.y1 - vp.y0) * mmSy)}
+                fill="rgba(5,150,105,0.12)"
+                stroke="#059669"
+                strokeWidth={1.2}
+                rx={2}
+              />
+            </svg>
+          </div>
+        </div>
+      )}
 
       {/* zoom controls - bottom right corner */}
       <div
@@ -756,6 +1318,7 @@ export function FlowChartCanvas({ flow, activeNodeId, visitedIds, selectedNodeId
         >
           <Minus className="h-4 w-4" />
         </Button>
+      </div>
       </div>
     </div>
   );
