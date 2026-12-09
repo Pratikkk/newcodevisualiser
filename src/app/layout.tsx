@@ -20,7 +20,12 @@ export const metadata: Metadata = {
     "Watch JavaScript execute step by step on an interactive flowchart, with live variable state, console output and AI explanations.",
   keywords: ["code visualizer", "flowchart", "learn javascript", "step debugger", "algorithm visualization"],
   icons: {
-    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon2.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon3.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: "/apple-icon.png",
   },
   openGraph: {
     title: "Code Visualizer",

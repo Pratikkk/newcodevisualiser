@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Code Visualizer: flowchart execution motif on a graphite tile -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#232329"/>
+      <stop offset="1" stop-color="#141417"/>
+    </linearGradient>
+    <linearGradient id="emerald" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded tile background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="10" y="10" width="492" height="492" rx="104" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="6"/>
+
+  <!-- Code braces (subtle, framing the flowchart) -->
+  <g fill="none" stroke="#e4e4e7" stroke-opacity="0.55" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M116 150 c-30 6 -34 20 -34 46 c0 26 -2 44 -34 52 c32 8 34 26 34 52 c0 26 4 40 34 46"/>
+    <path d="M396 150 c30 6 34 20 34 46 c0 26 2 44 34 52 c-32 8 -34 26 -34 52 c0 26 -4 40 -34 46"/>
+  </g>
+
+  <!-- Flowchart: start node -->
+  <rect x="216" y="132" width="80" height="40" rx="12" fill="url(#emerald)"/>
+
+  <!-- Connector: start -> decision -->
+  <path d="M256 172 L256 204" stroke="#e4e4e7" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- Decision diamond -->
+  <path d="M256 204 L306 254 L256 304 L206 254 Z" fill="none" stroke="#e4e4e7" stroke-width="12" stroke-linejoin="round"/>
+
+  <!-- Branch connectors -->
+  <path d="M206 254 L150 254 L150 330" stroke="#e4e4e7" stroke-opacity="0.8" stroke-width="9" stroke-linecap="round" fill="none"/>
+  <path d="M306 254 L362 254 L362 330" stroke="#e4e4e7" stroke-opacity="0.8" stroke-width="9" stroke-linecap="round" fill="none"/>
+
+  <!-- Branch nodes: current step (highlighted) vs. idle -->
+  <rect x="104" y="330" width="92" height="44" rx="12" fill="none" stroke="#a1a1aa" stroke-width="9"/>
+  <rect x="316" y="330" width="92" height="44" rx="12" fill="url(#emerald)"/>
+
+  <!-- Active-step pulse dot -->
+  <circle cx="362" cy="254" r="13" fill="#fbbf24"/>
+  <circle cx="362" cy="254" r="20" fill="none" stroke="#fbbf24" stroke-opacity="0.45" stroke-width="5"/>
+</svg>
