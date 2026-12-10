@@ -10,7 +10,7 @@
 //   · keyboard: focus the track and use the global arrow / Home / End keys
 // ---------------------------------------------------------------------------
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 export interface TimelineStepLite {
   desc: string;
@@ -19,6 +19,15 @@ export interface TimelineStepLite {
   line?: number;
   nodeId?: string;
 }
+
+/**
+ * Long traces (deep loops, big inputs) can produce thousands of steps —
+ * rendering one DOM tick per step makes every playback tick re-diff thousands
+ * of spans (O(n) per step → O(n^2) per run). Above this count the ticks are
+ * down-sampled into fixed buckets colored by the most significant category in
+ * the bucket, keeping the timeline DOM small and scrubbing smooth.
+ */
+const MAX_TICKS = 360;
 
 /** Colors per tick category — played ticks show their category, unplayed stay muted. */
 function tickColor(
@@ -45,6 +54,89 @@ function tickColor(
     default:
       return "bg-zinc-400 dark:bg-zinc-500";
   }
+}
+
+/** importance order used when a down-sampled bucket contains mixed categories */
+const CATEGORY_PRIORITY: Record<string, number> = {
+  "bg-rose-500": 0,
+  "bg-amber-500": 1,
+  "bg-emerald-500": 2,
+  "bg-violet-500": 3,
+  "bg-rose-400": 4,
+  "bg-emerald-400": 5,
+  "bg-zinc-700 dark:bg-zinc-400": 6,
+  "bg-zinc-800 dark:bg-zinc-300": 7,
+  "bg-zinc-400 dark:bg-zinc-500": 8,
+};
+
+interface Tick {
+  /** step index this tick represents (bucket start for down-sampled ticks) */
+  idx: number;
+  cls: string;
+}
+
+interface TimelineDerived {
+  ticks: Tick[];
+  outputIdxs: number[];
+  breakpointIdxs: number[];
+}
+
+function buildTimeline(
+  steps: TimelineStepLite[],
+  breakpoints: Set<number>,
+  nodeKind: ((nodeId: string) => string | undefined) | undefined,
+  bucket: number,
+): TimelineDerived {
+  const total = steps.length;
+  const out: TimelineDerived = { ticks: [], outputIdxs: [], breakpointIdxs: [] };
+  if (total === 0) return out;
+
+  if (bucket === 1) {
+    const seenBp = new Set<number>();
+    for (let i = 0; i < total; i++) {
+      const s = steps[i];
+      const ln = s.line ?? 0;
+      const isBp = ln > 0 && breakpoints.has(ln);
+      out.ticks.push({ idx: i, cls: tickColor(s, nodeKind?.(s.nodeId ?? ""), isBp) });
+      if (s.output != null) out.outputIdxs.push(i);
+      if (isBp && !seenBp.has(ln)) {
+        seenBp.add(ln);
+        out.breakpointIdxs.push(i);
+      }
+    }
+    return out;
+  }
+
+  // down-sampled: one tick per bucket, colored by the most significant step
+  // in the bucket; output/breakpoint markers keep only one per bucket
+  const seenBp = new Set<number>();
+  for (let bStart = 0; bStart < total; bStart += bucket) {
+    const bEnd = Math.min(bStart + bucket, total);
+    let bestPri = Infinity;
+    let bestCls = "bg-zinc-400 dark:bg-zinc-500";
+    let hadOutput = false;
+    for (let i = bStart; i < bEnd; i++) {
+      const s = steps[i];
+      const ln = s.line ?? 0;
+      const isBp = ln > 0 && breakpoints.has(ln);
+      const cls = tickColor(s, nodeKind?.(s.nodeId ?? ""), isBp);
+      const pri = CATEGORY_PRIORITY[cls] ?? 99;
+      if (pri < bestPri) {
+        bestPri = pri;
+        bestCls = cls;
+      }
+      if (s.output != null && !hadOutput) {
+        hadOutput = true;
+        out.outputIdxs.push(i);
+      }
+      if (isBp && !seenBp.has(ln)) {
+        seenBp.add(ln);
+        out.breakpointIdxs.push(i);
+      }
+    }
+    out.ticks.push({ idx: bStart, cls: bestCls });
+  }
+  return out;
 }
 
 export function TimelineScrubber({
@@ -82,7 +174,11 @@ export function TimelineScrubber({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (single) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic or already-released pointer — scrubbing still works without capture */
+    }
     draggingRef.current = true;
     const i = idxFromX(e.clientX);
     if (i != null) onJump(i);
@@ -103,24 +199,13 @@ export function TimelineScrubber({
   const playedPct = max > 0 ? (Math.min(stepIdx, max) / max) * 100 : 0;
   const hoverPct = hoverIdx != null && max > 0 ? (hoverIdx / max) * 100 : null;
 
-  // first step index of each breakpoint line → one amber marker per tagged line
-  const breakpointIdxs: number[] = [];
-  if (total > 0 && breakpoints.size > 0) {
-    const seen = new Set<number>();
-    for (let i = 0; i < total; i++) {
-      const ln = steps[i].line ?? 0;
-      if (ln > 0 && breakpoints.has(ln) && !seen.has(ln)) {
-        seen.add(ln);
-        breakpointIdxs.push(i);
-      }
-    }
-  }
-
-  // steps that produced console output → small emerald markers on the top edge
-  const outputIdxs: number[] = [];
-  for (let i = 0; i < total; i++) {
-    if (steps[i].output != null) outputIdxs.push(i);
-  }
+  // ticks, output markers and breakpoint markers are derived once per trace
+  // (memoized) instead of being recomputed on every playback tick, and are
+  // down-sampled into buckets for very long traces (see MAX_TICKS)
+  const { ticks, outputIdxs, breakpointIdxs } = useMemo(
+    () => buildTimeline(steps, breakpoints, nodeKind, Math.ceil(steps.length / MAX_TICKS)),
+    [steps, breakpoints, nodeKind],
+  );
 
   return (
     <div className="flex-1 py-1">
@@ -185,24 +270,18 @@ export function TimelineScrubber({
             />
           ))}
 
-        {/* step ticks */}
+        {/* step ticks (down-sampled into buckets for very long traces) */}
         {!single &&
-          steps.map((s, i) => {
-            const ln = s.line ?? 0;
-            const isBp = ln > 0 && breakpoints.has(ln);
-            const played = i <= stepIdx;
-            const cls = tickColor(s, nodeKind?.(s.nodeId ?? ""), isBp);
-            return (
-              <span
-                key={`tick-${i}`}
-                className={`pointer-events-none absolute top-1/2 h-3.5 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity ${
-                  cls
-                } ${played || isBp ? "opacity-95" : "opacity-45"}`}
-                style={{ left: `calc(8px + ${(i / max) * 100}% * (100% - 16px) / 100%)` }}
-                aria-hidden
-              />
-            );
-          })}
+          ticks.map((t) => (
+            <span
+              key={`tick-${t.idx}`}
+              className={`pointer-events-none absolute top-1/2 h-3.5 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity ${
+                t.cls
+              } ${t.idx <= stepIdx ? "opacity-95" : "opacity-45"}`}
+              style={{ left: `calc(8px + ${(t.idx / max) * 100}% * (100% - 16px) / 100%)` }}
+              aria-hidden
+            />
+          ))}
 
         {/* playhead */}
         {!single && (

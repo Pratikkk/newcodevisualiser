@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { compileAndTrace, CompileResult } from "@/lib/interpreter";
+import { compileAndTrace, CompileResult, ExecStep } from "@/lib/interpreter";
 import { sqlToCompileResult, SqlRunResult } from "@/lib/sql-engine";
 import { aiTraceToResult } from "@/lib/ai-trace";
 import { buildTraceFromRealRun, RawTraceDoc } from "@/lib/trace-graph";
@@ -152,6 +152,31 @@ const SPEEDS = [
   { value: "180", label: "2x" },
   { value: "70", label: "5x" },
 ];
+
+// binary-search helpers over the sorted per-step output indices: O(log k)
+// instead of a full scan (long traces can hold thousands of print steps)
+function hasIndexAfter(sorted: number[], v: number): boolean {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] <= v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < sorted.length;
+}
+
+function hasIndexBefore(sorted: number[], v: number): boolean {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < v) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0;
+}
+
 
 const SHORTCUTS = [
   { keys: "Ctrl/⌘ + K", label: "Command palette" },
@@ -913,8 +938,10 @@ export default function Home() {
 
   // toolbar availability for the console output navigation buttons
   const clampedStepIdx = Math.min(stepIdx, steps.length - 1);
-  const hasNextOutput = outputIdxs.some((i) => i > clampedStepIdx);
-  const hasPrevOutput = outputIdxs.some((i) => i < clampedStepIdx);
+  // binary search over the sorted output indices — O(log k) per render
+  // instead of a full scan (long traces can hold thousands of print steps)
+  const hasNextOutput = hasIndexAfter(outputIdxs, clampedStepIdx);
+  const hasPrevOutput = hasIndexBefore(outputIdxs, clampedStepIdx);
 
   // step-forward request: goes through the prediction gate when predict mode is on;
   // lands on the next step matching the trace filter (skips in between)
@@ -1050,22 +1077,80 @@ export default function Home() {
     return currentStep.nodeId === "__end__" ? flow.mainEndId : currentStep.nodeId;
   }, [currentStep, flow]);
 
+  // stable identity for the node-kind lookup consumed by the timeline scrubber
+  // and charts panel — an inline closure here would invalidate their memoized
+  // derived data on every render (which happens on every playback step)
+  const nodeKindLookup = useCallback(
+    (id: string) => flow?.nodes.get(id)?.kind,
+    [flow],
+  );
+
+  // visitedIds / outputsSoFar are incrementally extended during forward
+  // playback (O(1) per step instead of rescanning the whole prefix — a trace
+  // with thousands of steps would otherwise be O(n^2) over a run). Scrubbing
+  // backwards past the cached position triggers a one-off full rebuild.
+  const visitedCache = useRef<{ steps: ExecStep[]; flow: typeof flow; idx: number; set: Set<string> } | null>(null);
   const visitedIds = useMemo(() => {
+    const clamped = Math.min(stepIdx, steps.length - 1);
+    const cache = visitedCache.current;
+    if (cache && cache.steps === steps && cache.flow === flow) {
+      if (clamped < cache.idx) {
+        // rewind: rebuild the prefix from scratch (one-off)
+        const s = new Set<string>();
+        for (let i = 0; i <= clamped; i++) {
+          let id = steps[i]?.nodeId;
+          if (!id) continue;
+          if (id === "__end__" && flow) id = flow.mainEndId;
+          s.add(id);
+        }
+        visitedCache.current = { steps, flow, idx: clamped, set: s };
+        return s;
+      }
+      // forward: only the newly executed nodes are new
+      for (let i = cache.idx + 1; i <= clamped; i++) {
+        let id = steps[i]?.nodeId;
+        if (!id) continue;
+        if (id === "__end__" && flow) id = flow.mainEndId;
+        cache.set.add(id);
+      }
+      cache.idx = clamped;
+      return new Set(cache.set); // callers treat the Set as immutable
+    }
     const s = new Set<string>();
-    for (let i = 0; i <= Math.min(stepIdx, steps.length - 1); i++) {
+    for (let i = 0; i <= clamped; i++) {
       let id = steps[i]?.nodeId;
       if (!id) continue;
       if (id === "__end__" && flow) id = flow.mainEndId;
       s.add(id);
     }
+    visitedCache.current = { steps, flow, idx: clamped, set: s };
     return s;
   }, [steps, stepIdx, flow]);
 
+  const outputsCache = useRef<{ steps: ExecStep[]; idx: number; out: string[] } | null>(null);
   const outputsSoFar = useMemo(() => {
+    const clamped = Math.min(stepIdx, steps.length - 1);
+    const cache = outputsCache.current;
+    if (cache && cache.steps === steps) {
+      if (clamped < cache.idx) {
+        const out: string[] = [];
+        for (let i = 0; i <= clamped; i++) {
+          if (steps[i]?.output) out.push(steps[i].output as string);
+        }
+        outputsCache.current = { steps, idx: clamped, out };
+        return out;
+      }
+      for (let i = cache.idx + 1; i <= clamped; i++) {
+        if (steps[i]?.output) cache.out.push(steps[i].output as string);
+      }
+      cache.idx = clamped;
+      return [...cache.out]; // callers treat the array as immutable
+    }
     const out: string[] = [];
-    for (let i = 0; i <= Math.min(stepIdx, steps.length - 1); i++) {
+    for (let i = 0; i <= clamped; i++) {
       if (steps[i]?.output) out.push(steps[i].output as string);
     }
+    outputsCache.current = { steps, idx: clamped, out };
     return out;
   }, [steps, stepIdx]);
 
@@ -2297,11 +2382,7 @@ export default function Home() {
                           steps={steps}
                           stepIdx={Math.min(stepIdx, steps.length - 1)}
                           breakpoints={breakpoints}
-                          nodeKind={
-                            flow
-                              ? (id: string) => flow.nodes.get(id)?.kind
-                              : undefined
-                          }
+                          nodeKind={flow ? nodeKindLookup : undefined}
                           onJump={(i) => {
                             stop();
                             setStepIdx(i);
@@ -2753,11 +2834,7 @@ export default function Home() {
                   <ChartsPanel
                     steps={steps}
                     stepIdx={Math.min(stepIdx, steps.length - 1)}
-                    nodeKind={
-                      flow
-                        ? (id: string) => flow.nodes.get(id)?.kind
-                        : undefined
-                    }
+                    nodeKind={flow ? nodeKindLookup : undefined}
                     onJump={(i) => {
                       stop();
                       setStepIdx(i);

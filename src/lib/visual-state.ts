@@ -8,9 +8,12 @@
 //
 // The aggregate pass is CACHED: during forward playback the aggregates are
 // extended incrementally from the previous step (O(1) per step) instead of
-// re-scanning the whole trace on every playback tick. Rewinding past the
-// cached position triggers a one-off full rebuild. Cache lives in a WeakMap
-// keyed by the steps array, so a new run starts fresh automatically.
+// re-scanning the whole trace on every playback tick. The on-node badge map
+// is updated incrementally too — only the node touched by the new step gets
+// its badge recomputed — so playback cost stays O(1) even for traces with
+// thousands of steps. Rewinding past the cached position triggers a one-off
+// full rebuild. Cache lives in a WeakMap keyed by the steps array, so a new
+// run starts fresh automatically.
 // ---------------------------------------------------------------------------
 
 import { ExecStep } from "./interpreter/interpreter";
@@ -64,13 +67,68 @@ interface AggregateEntry {
   traversedEdges: Set<string>;
   lastEdgeId: string | null;
   byPair: Map<string, string[]>;
+  /** node id → badges currently shown under the node (maintained incrementally) */
+  badges: Map<string, NodeBadge[]>;
 }
 
 const aggregateCache = new WeakMap<ExecStep[], AggregateEntry>();
 
+// loop decision ids per flowchart: decision nodes that receive a loop-back
+// edge. Cached per flow object identity — recomputing this per playback step
+// would be O(E) per tick.
+const loopDecisionCache = new WeakMap<Flowchart, Set<string>>();
+
+function loopDecisionsOf(flow: Flowchart | undefined): Set<string> {
+  if (!flow) return new Set();
+  let s = loopDecisionCache.get(flow);
+  if (!s) {
+    s = new Set();
+    for (const e of flow.edges) {
+      if (e.kind === "loop") s.add(e.to);
+    }
+    loopDecisionCache.set(flow, s);
+  }
+  return s;
+}
+
+/** Recompute the badge list for a single node from the aggregates. */
+function refreshBadge(entry: AggregateEntry, id: string): void {
+  const kind = entry.flow?.nodes.get(id)?.kind;
+
+  if (kind === "decision") {
+    const list: NodeBadge[] = [];
+    if (loopDecisionsOf(entry.flow).has(id)) {
+      list.push({ text: `iter ${entry.trueEvals.get(id) ?? 0}`, tone: "count" });
+    }
+    const dec = entry.lastDecision.get(id);
+    if (typeof dec === "boolean") list.push({ text: dec ? "true" : "false", tone: dec ? "true" : "false" });
+    if (list.length > 0) entry.badges.set(id, list);
+    else entry.badges.delete(id);
+    return;
+  }
+
+  if (kind === "io") {
+    const out = entry.lastOut.get(id);
+    if (out) entry.badges.set(id, [{ text: truncate(out), tone: "out" }]);
+    else entry.badges.delete(id);
+    return;
+  }
+
+  // process / return / others: show the last computed value
+  if (kind !== "start" && kind !== "end" && kind !== "join") {
+    const tail = entry.lastTail.get(id);
+    if (tail) entry.badges.set(id, [{ text: truncate(tail), tone: "value" }]);
+    else entry.badges.delete(id);
+    return;
+  }
+
+  entry.badges.delete(id);
+}
+
 function consumeStep(entry: AggregateEntry, steps: ExecStep[], flow: Flowchart | undefined, i: number): void {
   const s = steps[i];
   if (!s) return;
+  entry.flow = flow;
   const id = mapEnd(s.nodeId, flow);
   entry.visits.set(id, (entry.visits.get(id) ?? 0) + 1);
   if (typeof s.decisionValue === "boolean") {
@@ -90,6 +148,9 @@ function consumeStep(entry: AggregateEntry, steps: ExecStep[], flow: Flowchart |
       if (eids.length > 0) entry.lastEdgeId = eids[0];
     }
   }
+
+  // only the node touched by this step needs its badge refreshed — O(1)
+  refreshBadge(entry, id);
 }
 
 function buildAggregates(steps: ExecStep[], end: number, flow: Flowchart | undefined, prev?: AggregateEntry): AggregateEntry {
@@ -107,6 +168,7 @@ function buildAggregates(steps: ExecStep[], end: number, flow: Flowchart | undef
           traversedEdges: new Set<string>(),
           lastEdgeId: null,
           byPair: buildByPair(flow),
+          badges: new Map(),
         };
   // byPair may need rebuilding when the flow changed between entries
   if (prev && prev.flow !== flow) entry.byPair = buildByPair(flow);
@@ -142,48 +204,7 @@ export function computeVisualState(
   const entry = buildAggregates(steps, end, flow, cached);
   aggregateCache.set(steps, entry);
 
-  // ---- badges from the (cached) per-node aggregates ------------------------
-  const badges = new Map<string, NodeBadge[]>();
-
-  // loop decision ids: decision nodes that receive a loop-back edge
-  const loopDecisions = new Set<string>();
-  if (flow) {
-    for (const e of flow.edges) {
-      if (e.kind === "loop") loopDecisions.add(e.to);
-    }
-  }
-
-  const setBadges = (id: string, list: NodeBadge[]) => {
-    if (list.length > 0) badges.set(id, list);
-  };
-
-  for (const [id] of entry.visits) {
-    const kind = flow?.nodes.get(id)?.kind;
-
-    if (kind === "decision") {
-      const list: NodeBadge[] = [];
-      if (loopDecisions.has(id)) {
-        // iterations completed = number of true evaluations so far (cached incrementally)
-        list.push({ text: `iter ${entry.trueEvals.get(id) ?? 0}`, tone: "count" });
-      }
-      const dec = entry.lastDecision.get(id);
-      if (typeof dec === "boolean") list.push({ text: dec ? "true" : "false", tone: dec ? "true" : "false" });
-      setBadges(id, list);
-      continue;
-    }
-
-    if (kind === "io") {
-      const out = entry.lastOut.get(id);
-      if (out) setBadges(id, [{ text: truncate(out), tone: "out" }]);
-      continue;
-    }
-
-    // process / return / others: show the last computed value
-    if (kind !== "start" && kind !== "end" && kind !== "join") {
-      const tail = entry.lastTail.get(id);
-      if (tail) setBadges(id, [{ text: truncate(tail), tone: "value" }]);
-    }
-  }
-
-  return { badges, traversedEdges: entry.traversedEdges, lastEdgeId: entry.lastEdgeId };
+  // badges are maintained incrementally inside the aggregate entry — no
+  // per-step rebuild of the whole map
+  return { badges: entry.badges, traversedEdges: entry.traversedEdges, lastEdgeId: entry.lastEdgeId };
 }
