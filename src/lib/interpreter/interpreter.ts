@@ -99,6 +99,41 @@ function isRecord(v: unknown): boolean {
   );
 }
 
+/**
+ * Set/Map are represented as tagged records so they stay JSON-serializable
+ * through the trace pipeline (steps → vars → UI) with zero conversion, and so
+ * real host Set/Map objects never leak into the visualized state.
+ */
+export type SetVal = { __set: unknown[] };
+export type MapVal = { __map: Array<[unknown, unknown]> };
+
+function isSetVal(v: unknown): v is SetVal {
+  return typeof v === "object" && v !== null && !isClass(v) && Array.isArray((v as SetVal).__set);
+}
+
+function isMapVal(v: unknown): v is MapVal {
+  return typeof v === "object" && v !== null && !isClass(v) && Array.isArray((v as MapVal).__map);
+}
+
+/** SameValueZero key equality — primitives compare by value (incl. NaN), objects by identity. */
+function keyEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  return typeof a === "number" && typeof b === "number" && Number.isNaN(a) && Number.isNaN(b);
+}
+
+function mapKeyIndex(entries: Array<[unknown, unknown]>, key: unknown): number {
+  return entries.findIndex(([k]) => keyEq(k, key));
+}
+
+/** Flatten any iterable value (array, string, Set, Map) into `out`. */
+function collectInto(v: unknown, out: unknown[], line: number): void {
+  if (Array.isArray(v)) out.push(...v);
+  else if (typeof v === "string") out.push(...v.split(""));
+  else if (isSetVal(v)) out.push(...v.__set);
+  else if (isMapVal(v)) out.push(...v.__map);
+  else throw new RuntimeErrorX(`${formatValue(v)} is not iterable`, line);
+}
+
 /** JS String() semantics — strings stay raw (no quotes). */
 export function jsToString(v: unknown, depth = 0): string {
   if (typeof v === "string") return v;
@@ -157,6 +192,20 @@ export function formatValue(v: unknown, depth = 0): string {
   if (isRecord(v)) {
     const rec = v as Record<string, unknown>;
     if (rec.__error) return `Error(${formatValue(rec.message)})`;
+    if (isSetVal(v)) {
+      const all = (v as SetVal).__set;
+      const items = all.slice(0, 6).map((x) => formatValue(x, depth + 1));
+      if (all.length > 6) items.push(`...(${all.length - 6} more)`);
+      return depth > 1 ? "Set{...}" : `Set{ ${items.join(", ")} }`;
+    }
+    if (isMapVal(v)) {
+      const all = (v as MapVal).__map;
+      const items = all
+        .slice(0, 4)
+        .map(([k, val]) => `${formatValue(k, depth + 1)} → ${formatValue(val, depth + 1)}`);
+      if (all.length > 4) items.push(`...(${all.length - 4} more)`);
+      return depth > 1 ? "Map{...}" : `Map{ ${items.join(", ")} }`;
+    }
     if (depth > 1) return "{...}";
     const keys = displayKeys(rec);
     if (keys.length === 0) return "{}";
@@ -282,7 +331,31 @@ const MATH_FNS: Record<string, (...args: number[]) => number> = {
   abs: Math.abs,
   sqrt: Math.sqrt,
   pow: Math.pow,
+  trunc: Math.trunc,
+  sign: Math.sign,
+  cbrt: Math.cbrt,
+  log: Math.log,
+  log2: Math.log2,
+  log10: Math.log10,
+  exp: Math.exp,
+  sin: Math.sin,
+  cos: Math.cos,
+  tan: Math.tan,
+  asin: Math.asin,
+  acos: Math.acos,
+  atan: Math.atan,
+  atan2: Math.atan2,
+  hypot: Math.hypot,
   random: () => Math.random(),
+};
+
+/** Math constants readable via plain property access, e.g. Math.PI */
+const MATH_CONSTS: Record<string, number> = {
+  PI: Math.PI,
+  E: Math.E,
+  LN2: Math.LN2,
+  LN10: Math.LN10,
+  SQRT2: Math.SQRT2,
 };
 
 const ARRAY_CALLBACK_METHODS = new Set([
@@ -290,6 +363,8 @@ const ARRAY_CALLBACK_METHODS = new Set([
   "map",
   "filter",
   "reduce",
+  "reduceRight",
+  "flatMap",
   "find",
   "findIndex",
   "some",
@@ -362,6 +437,18 @@ class Interpreter {
     native("Number", (a) => (a.length === 0 ? 0 : typeof a[0] === "number" ? a[0] : Number(jsToString(a[0]))));
     native("String", (a) => (a.length === 0 ? "" : jsToString(a[0])));
     native("Boolean", (a) => Boolean(a[0]));
+    // the `Math` namespace: constants via property access (Math.PI), functions
+    // still take the Math.* special-case in evalCall (for assertNum errors);
+    // declaring the record also makes `const f = Math.max; f(1,2)` work.
+    const mathNs: Record<string, unknown> = { ...MATH_CONSTS };
+    for (const [k, fn] of Object.entries(MATH_FNS)) {
+      mathNs[k] = {
+        __native: true,
+        name: `Math.${k}`,
+        fn: (a: unknown[]) => fn(...a.map((x) => Number(x))),
+      } as NativeFn;
+    }
+    env.declare("Math", mathNs, true);
     // the `Error` pseudo-class for `throw new Error("msg")`
     env.declare(
       "Error",
@@ -542,11 +629,12 @@ class Interpreter {
 
       case "ForOf": {
         const iterable = this.evalExpr(stmt.iterable, env);
-        const items = Array.isArray(iterable)
-          ? iterable
-          : typeof iterable === "string"
-            ? iterable.split("")
-            : [];
+        let items: unknown[];
+        if (Array.isArray(iterable)) items = iterable;
+        else if (typeof iterable === "string") items = iterable.split("");
+        else if (isSetVal(iterable)) items = [...iterable.__set];
+        else if (isMapVal(iterable)) items = iterable.__map.map(([k, v]) => [k, v]);
+        else items = [];
         const decisionNode = meta?.decision ?? "";
         const bindingLabel = typeof stmt.pattern === "string" ? stmt.pattern : patternSrcLabel(stmt.pattern);
         for (const item of items) {
@@ -578,7 +666,8 @@ class Interpreter {
       case "ForIn": {
         const objVal = this.evalExpr(stmt.object, env);
         let keys: string[];
-        if (isRecord(objVal)) keys = Object.keys(objVal as Record<string, unknown>);
+        if (isSetVal(objVal) || isMapVal(objVal)) keys = []; // Set/Map have no enumerable own props
+        else if (isRecord(objVal)) keys = Object.keys(objVal as Record<string, unknown>);
         else if (Array.isArray(objVal)) keys = objVal.map((_, i) => String(i));
         else if (typeof objVal === "string") keys = objVal.split("").map((_, i) => String(i));
         else keys = [];
@@ -979,6 +1068,8 @@ class Interpreter {
             const spread = this.evalExpr(item.arg, env);
             if (Array.isArray(spread)) out.push(...spread);
             else if (typeof spread === "string") out.push(...spread.split(""));
+            else if (isSetVal(spread)) out.push(...spread.__set);
+            else if (isMapVal(spread)) out.push(...spread.__map);
             else if (isRecord(spread)) out.push(...Object.values(spread as Record<string, unknown>));
             else throw new RuntimeErrorX(`${formatValue(spread)} is not iterable`, item.line);
           } else {
@@ -1105,6 +1196,14 @@ class Interpreter {
       if (typeof obj === "string") return obj.length;
       throw new RuntimeErrorX(`${formatValue(obj)} has no length`, e.line);
     }
+    if (isSetVal(obj)) {
+      if (e.prop === "size") return obj.__set.length;
+      throw new RuntimeErrorX(`Set has no property '.${e.prop}'`, e.line);
+    }
+    if (isMapVal(obj)) {
+      if (e.prop === "size") return obj.__map.length;
+      throw new RuntimeErrorX(`Map has no property '.${e.prop}'`, e.line);
+    }
     if (isRecord(obj)) {
       const rec = obj as Record<string, unknown>;
       if (rec.__error && e.prop === "message") return rec.message;
@@ -1115,6 +1214,33 @@ class Interpreter {
   }
 
   private evalNew(e: Extract<Expr, { kind: "New" }>, env: Env): unknown {
+    // Set / Map constructors — handled before any env lookup since they are
+    // builtin namespaces, not user-declared classes
+    if (e.callee.kind === "Ident" && (e.callee.name === "Set" || e.callee.name === "Map")) {
+      const arg = e.args.length > 0 ? this.evalExpr(e.args[0], env) : undefined;
+      if (e.callee.name === "Set") {
+        const items: unknown[] = [];
+        if (arg !== undefined) {
+          const src: unknown[] = [];
+          collectInto(arg, src, e.line);
+          // Set semantics: duplicate elements collapse on construction
+          for (const it of src) {
+            if (!items.some((x) => keyEq(x, it))) items.push(it);
+          }
+        }
+        return { __set: items } as SetVal;
+      }
+      const entries: Array<[unknown, unknown]> = [];
+      if (arg !== undefined) {
+        const pairs: unknown[] = [];
+        collectInto(arg, pairs, e.line);
+        for (const pair of pairs) {
+          if (Array.isArray(pair) && pair.length >= 2) entries.push([pair[0], pair[1]]);
+          else throw new RuntimeErrorX("Map constructor expects an array of [key, value] pairs", e.line);
+        }
+      }
+      return { __map: entries } as MapVal;
+    }
     let classVal: unknown;
     if (e.callee.kind === "Ident") {
       classVal = env.lookup(e.callee.name).value;
@@ -1221,8 +1347,23 @@ class Interpreter {
           }
           throw new RuntimeErrorX(`Object.${callee.prop} is not supported`, e.line);
         }
-        if (ns === "Array" && callee.prop === "isArray") {
-          return Array.isArray(this.evalExpr(e.args[0], env));
+        if (ns === "Array") {
+          const target = e.args.length > 0 ? this.evalExpr(e.args[0], env) : undefined;
+          if (callee.prop === "isArray") return Array.isArray(target);
+          if (callee.prop === "from") {
+            const out: unknown[] = [];
+            if (target !== undefined) collectInto(target, out, e.line);
+            // optional mapping callback: Array.from(src, fn)
+            if (e.args.length > 1) {
+              const cb = this.evalExpr(e.args[1], env);
+              if (!isFn(cb) && !isNative(cb)) throw new RuntimeErrorX("Array.from mapping argument must be a function", e.line);
+              for (let i = 0; i < out.length; i++) {
+                if (isFn(cb)) out[i] = this.callFunction(cb, [out[i], i], e.line, "");
+                else out[i] = (cb as NativeFn).fn([out[i], i]);
+              }
+            }
+            return out;
+          }
         }
         if (ns === "console") {
           if (callee.prop === "log") {
@@ -1242,13 +1383,106 @@ class Interpreter {
           if (a.kind === "Spread") {
             const spread = this.evalExpr(a.arg, env);
             if (Array.isArray(spread)) args.push(...spread);
-            else throw new RuntimeErrorX("Spread argument must be an array", a.line);
+            else if (typeof spread === "string") args.push(...spread.split(""));
+            else if (isSetVal(spread)) args.push(...spread.__set);
+            else if (isMapVal(spread)) args.push(...spread.__map);
+            else throw new RuntimeErrorX("Spread argument must be an array, string, Set or Map", a.line);
           } else {
             args.push(this.evalExpr(a, env));
           }
         }
         return args;
       };
+
+      // Set methods (tagged record keeps the value JSON-serializable for the trace)
+      if (isSetVal(obj)) {
+        const s = obj.__set;
+        const args = callArgs();
+        switch (callee.prop) {
+          case "add": {
+            const v = args[0];
+            if (!s.some((x) => keyEq(x, v))) s.push(v);
+            return obj; // chaining: s.add(1).add(2)
+          }
+          case "has":
+            return s.some((x) => keyEq(x, args[0]));
+          case "delete": {
+            const i = s.findIndex((x) => keyEq(x, args[0]));
+            if (i >= 0) s.splice(i, 1);
+            return i >= 0;
+          }
+          case "clear":
+            s.length = 0;
+            return undefined;
+          case "size":
+            return s.length;
+          case "forEach": {
+            const cb = args[0];
+            if (!isFn(cb) && !isNative(cb)) throw new RuntimeErrorX(".forEach() requires a function argument", e.line);
+            for (const v of [...s]) {
+              if (isFn(cb)) this.callFunction(cb, [v, v, obj], e.line, "");
+              else (cb as NativeFn).fn([v, v, obj]);
+            }
+            return undefined;
+          }
+          case "values":
+          case "keys":
+            return [...s];
+          case "entries":
+            return s.map((v) => [v, v]);
+          default:
+            throw new RuntimeErrorX(`Set method '.${callee.prop}()' is not supported`, e.line);
+        }
+      }
+
+      // Map methods
+      if (isMapVal(obj)) {
+        const m = obj.__map;
+        const args = callArgs();
+        switch (callee.prop) {
+          case "set": {
+            const k = args[0];
+            const v = args[1];
+            const i = mapKeyIndex(m, k);
+            if (i >= 0) m[i] = [k, v];
+            else m.push([k, v]);
+            return obj; // chaining: m.set("a",1).set("b",2)
+          }
+          case "get": {
+            const i = mapKeyIndex(m, args[0]);
+            return i >= 0 ? m[i][1] : undefined;
+          }
+          case "has":
+            return mapKeyIndex(m, args[0]) >= 0;
+          case "delete": {
+            const i = mapKeyIndex(m, args[0]);
+            if (i >= 0) m.splice(i, 1);
+            return i >= 0;
+          }
+          case "clear":
+            m.length = 0;
+            return undefined;
+          case "size":
+            return m.length;
+          case "forEach": {
+            const cb = args[0];
+            if (!isFn(cb) && !isNative(cb)) throw new RuntimeErrorX(".forEach() requires a function argument", e.line);
+            for (const [k, v] of [...m]) {
+              if (isFn(cb)) this.callFunction(cb, [v, k, obj], e.line, "");
+              else (cb as NativeFn).fn([v, k, obj]);
+            }
+            return undefined;
+          }
+          case "keys":
+            return m.map(([k]) => k);
+          case "values":
+            return m.map(([, v]) => v);
+          case "entries":
+            return m.map(([k, v]) => [k, v]);
+          default:
+            throw new RuntimeErrorX(`Map method '.${callee.prop}()' is not supported`, e.line);
+        }
+      }
 
       // records: data props + methods (with `this` bound)
       if (isRecord(obj)) {
@@ -1302,6 +1536,20 @@ class Interpreter {
               return obj.some((item, idx) => Boolean(callCb(item, idx)));
             case "every":
               return obj.every((item, idx) => Boolean(callCb(item, idx)));
+            case "reduceRight": {
+              let acc = args.length > 1 ? args[1] : obj[obj.length - 1];
+              const startIdx = args.length > 1 ? obj.length - 1 : obj.length - 2;
+              for (let i = startIdx; i >= 0; i--) {
+                if (isFn(cb)) acc = this.callFunction(cb, [acc, obj[i], i], e.line, "");
+                else acc = (cb as NativeFn).fn([acc, obj[i], i]);
+              }
+              return acc;
+            }
+            case "flatMap":
+              return obj.flatMap((item, idx) => {
+                const r = callCb(item, idx);
+                return Array.isArray(r) ? r : [r];
+              });
           }
         }
         switch (callee.prop) {
@@ -1312,8 +1560,21 @@ class Interpreter {
             return obj.pop();
           case "indexOf":
             return obj.findIndex((x) => x === args[0]);
+          case "lastIndexOf":
+            return obj.findLastIndex((x) => x === args[0]);
           case "includes":
             return obj.some((x) => x === args[0]);
+          case "fill": {
+            const v = args[0];
+            const start = typeof args[1] === "number" ? args[1] : 0;
+            const end = typeof args[2] === "number" ? args[2] : obj.length;
+            for (let i = start; i < end; i++) obj[i] = v;
+            return obj;
+          }
+          case "flat": {
+            const d = typeof args[0] === "number" ? args[0] : 1;
+            return obj.flat(d);
+          }
           case "join":
             return obj.map((x) => jsToString(x)).join(typeof args[0] === "string" ? args[0] : ",");
           case "reverse": {
@@ -1358,6 +1619,21 @@ class Interpreter {
         }
       }
 
+      // number methods
+      if (typeof obj === "number") {
+        const args = callArgs();
+        switch (callee.prop) {
+          case "toFixed":
+            return obj.toFixed(typeof args[0] === "number" ? args[0] : 0);
+          case "toString":
+            return args.length > 0 && typeof args[0] === "number" ? obj.toString(args[0]) : jsToString(obj);
+          case "toPrecision":
+            return obj.toPrecision(typeof args[0] === "number" ? args[0] : undefined);
+          default:
+            throw new RuntimeErrorX(`Number method '.${callee.prop}()' is not supported`, e.line);
+        }
+      }
+
       // string methods
       if (typeof obj === "string") {
         const args = callArgs();
@@ -1380,6 +1656,10 @@ class Interpreter {
             return args.length > 0 ? obj.split(jsToString(args[0])) : [obj];
           case "trim":
             return obj.trim();
+          case "trimStart":
+            return obj.trimStart();
+          case "trimEnd":
+            return obj.trimEnd();
           case "startsWith":
             return obj.startsWith(jsToString(args[0]));
           case "endsWith":

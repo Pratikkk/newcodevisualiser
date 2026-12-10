@@ -131,6 +131,37 @@ while (n !== 1) {
 console.log("steps: " + steps);`,
   },
   {
+    id: "js-set-map",
+    name: "Set & Map",
+    description: "Dedup with a Set, count with a Map — data-structure engine demo",
+    language: "javascript",
+    code: `// Deduplicate with a Set
+const nums = [1, 2, 2, 3, 3, 3];
+const seen = new Set(nums);
+
+console.log("unique: " + seen.size);
+console.log("has 2? " + seen.has(2));
+seen.delete(2);
+console.log("after delete: " + seen.size);
+
+// Count word frequencies with a Map
+const words = ["red", "blue", "red", "green", "blue", "red"];
+const counts = new Map();
+
+for (const w of words) {
+  if (counts.has(w)) {
+    counts.set(w, counts.get(w) + 1);
+  } else {
+    counts.set(w, 1);
+  }
+}
+
+console.log("red -> " + counts.get("red"));
+console.log("blue -> " + counts.get("blue"));
+console.log("green -> " + counts.get("green"));
+console.log("words tracked: " + counts.size);`,
+  },
+  {
     id: "py-fizzbuzz",
     name: "FizzBuzz",
     description: "Loops + conditions with the classic interview puzzle",
