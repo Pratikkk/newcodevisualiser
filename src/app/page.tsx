@@ -266,6 +266,16 @@ const langLabel = (id: string) => LANGUAGES.find((l) => l.id === id)?.label ?? i
 /** zero-state review stats used before mount (keeps SSR and client match) */
 const EMPTY_REVIEW = { total: 0, dueNow: 0, mastered: 0, learning: 0, nextDueInDays: -1 };
 
+/** summary of one completed visualization, used for the run-to-run diff */
+type RunStats = {
+  language: string;
+  steps: number;
+  outputLines: number;
+  outputText: string;
+  estimate: string | null;
+  at: number;
+};
+
 export default function Home() {
   const [language, setLanguage] = useState<string>("javascript");
   // start with the user's own code (empty editor); examples are one click away
@@ -282,6 +292,13 @@ export default function Home() {
   const [wasmStatus, setWasmStatus] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState("");
   const [execInfo, setExecInfo] = useState<ExecInfo | null>(null);
+  // in-flight execution control: re-clicking Visualize cancels the current run
+  // and starts the new one; the Stop button cancels without restarting
+  const execAbortRef = useRef<AbortController | null>(null);
+  const lastRunRef = useRef<{ src: string; lang: string } | null>(null);
+  // run-to-run comparison: stats of the previous and current successful run
+  const [prevRunStats, setPrevRunStats] = useState<RunStats | null>(null);
+  const [lastRunStats, setLastRunStats] = useState<RunStats | null>(null);
   const isSql = language === "sql";
   const runsLocally = language === "javascript" || isSql;
   const [predictMode, setPredictMode] = useState(false);
@@ -455,11 +472,12 @@ export default function Home() {
    * (step traces are AI-inferred there and verified against real output);
    * the same endpoint doubles as the Python fallback if Pyodide cannot load. */
   const runServerSandbox = useCallback(
-    async (src: string, lang: string) => {
+    async (src: string, lang: string, signal?: AbortSignal) => {
       const res = await fetch("/api/execute", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code: src, language: lang }),
+        signal,
       });
       const data = await res.json();
       if (data.mode === "unavailable") {
@@ -468,6 +486,7 @@ export default function Home() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ code: src, language: lang }),
+          signal,
         });
         const aiData = await aiRes.json();
         if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
@@ -499,8 +518,16 @@ export default function Home() {
         if (data.trace) {
           setResult(aiTraceToResult(data.trace));
         } else {
+          // the real run succeeded but the AI step trace failed (outage, auth,
+          // rate limit) — the raw SDK error is useless to a learner, so explain
+          // what actually happened and what a retry will do
+          const raw = String(data.aiError || "");
           throw new Error(
-            data.aiError || "The runtime executed the program, but no step trace was produced",
+            /401|403|token|auth/i.test(raw)
+              ? "The program compiled and ran successfully, but the AI step-trace service is temporarily unavailable, so the flowchart could not be built. Press Retry in a moment, or switch to JavaScript / Python / Ruby (they trace without AI) while it recovers."
+              : /network|fetch|timeout/i.test(raw)
+                ? "The AI step-trace service could not be reached. Press Retry to try building the flowchart again."
+                : data.aiError || "The runtime executed the program, but no step trace was produced",
           );
         }
       }
@@ -509,6 +536,12 @@ export default function Home() {
   );
 
   const visualize = useCallback(async (src: string, lang: string) => {
+    // restart semantics: cancel any in-flight run, then start this one fresh
+    execAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    execAbortRef.current = ctrl;
+    const signal = ctrl.signal;
+    lastRunRef.current = { src, lang };
     setAnalyzing(true);
     setWasmStatus(null);
     setAnalyzeError("");
@@ -558,7 +591,7 @@ export default function Home() {
           // Pyodide could not load (CDN blocked?) — the server sandbox runs
           // the very same real tracer natively
           setWasmStatus("WebAssembly runtime unavailable — falling back to the server sandbox…");
-          await runServerSandbox(src, lang);
+          await runServerSandbox(src, lang, signal);
         }
       } else if (lang === "ruby") {
         // Real Ruby VM compiled to WebAssembly (ruby.wasm), traced with
@@ -576,6 +609,7 @@ export default function Home() {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ code: src, language: lang }),
+              signal,
             });
             const aiData = await aiRes.json();
             if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
@@ -594,17 +628,46 @@ export default function Home() {
         }
       } else {
         // C++ / Java / Go: real compile + run in the sandboxed server runtime
-        await runServerSandbox(src, lang);
+        await runServerSandbox(src, lang, signal);
       }
       setVizCode(src);
       award([{ type: "visualize", language: lang }]);
     } catch (e) {
-      setAnalyzeError(e instanceof Error ? e.message : "Something went wrong");
+      // superseded by a newer run or cancelled — stay silent, the newer run
+      // owns the UI state now
+      if (signal.aborted || execAbortRef.current !== ctrl) return;
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      const raw = e instanceof Error ? e.message : "Something went wrong";
+      setAnalyzeError(
+        /fetch|network|Failed to fetch/i.test(raw)
+          ? "Could not reach the code-execution server. Check your connection and retry — your code is kept in the editor."
+          : raw,
+      );
     } finally {
-      setAnalyzing(false);
-      setWasmStatus(null);
+      // only the most recent run may touch the shared UI state
+      if (execAbortRef.current === ctrl) {
+        setAnalyzing(false);
+        setWasmStatus(null);
+      }
     }
   }, [award, applyRealTrace, runServerSandbox]);
+
+  /** Stop the in-flight run without starting a new one. */
+  const cancelVisualize = useCallback(() => {
+    execAbortRef.current?.abort();
+    execAbortRef.current = null;
+    setAnalyzing(false);
+    setWasmStatus(null);
+    setAnalyzeError("");
+  }, []);
+
+  /** Re-run whatever the last visualization attempt was (used by the Retry
+   *  button on the error box). */
+  const retryLastRun = useCallback(() => {
+    const last = lastRunRef.current;
+    if (!last) return;
+    visualize(last.src, last.lang);
+  }, [visualize]);
 
   // share links can carry playback state (step + breakpoints) that only makes
   // sense once the restored program has been traced — keep them in refs and
@@ -1030,7 +1093,8 @@ export default function Home() {
   }, [currentStep, steps, stepIdx]);
 
   const activeLine = currentStep && currentStep.line > 0 ? currentStep.line : null;
-  const parseErrorLine = result?.parseError?.line ?? null;
+  // highlight the offending line for both parse errors and runtime errors
+  const parseErrorLine = result?.parseError?.line || result?.runtimeError?.line || null;
 
   // derived on-node badges + traversed-edge trail for the flowchart canvas
   const visual = useMemo(
@@ -1106,6 +1170,27 @@ export default function Home() {
         : analyzeComplexity(vizCode, result?.program, result?.calls, steps),
     [isSql, vizCode, result, steps],
   );
+
+  // --------------------------- run-to-run comparison -------------------------
+  // When a run completes, record its summary so the next run can be compared
+  // against it (step count, output size, Big-O class).
+  const runRecordedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (analyzing || !result || steps.length === 0) return;
+    const key = `${vizCode}|${language}|${steps.length}|${result.steps.length}`;
+    if (runRecordedRef.current === key) return;
+    runRecordedRef.current = key;
+    const stats: RunStats = {
+      language,
+      steps: steps.length,
+      outputLines: allOutputs.length,
+      outputText: allOutputs.join("\n"),
+      estimate: complexity.estimate ?? null,
+      at: Date.now(),
+    };
+    setPrevRunStats(lastRunStats);
+    setLastRunStats(stats);
+  }, [analyzing, result, steps, allOutputs, complexity, language, vizCode]);
 
   // --------------------------- editor toolbar actions ---------------------------
   const copyCode = async () => {
@@ -1546,30 +1631,108 @@ export default function Home() {
                 <div className="flex items-start gap-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{analyzeError}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="ml-auto h-8 shrink-0 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                    onClick={retryLastRun}
+                    aria-label="Retry the last run"
+                    title="Retry the run that just failed"
+                  >
+                    <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                    Retry
+                  </Button>
                 </div>
               )}
 
-              <Button
-                onClick={runVisualize}
-                disabled={analyzing}
-                className="h-11 bg-emerald-600 text-white hover:bg-emerald-700"
-                aria-label={runsLocally ? "Visualize code" : "Run the code"}
-              >
-                {analyzing ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <Sparkles className="mr-2 h-4 w-4" />
+              <div className="flex items-center gap-2">
+                <Button
+                  onClick={runVisualize}
+                  className="h-11 flex-1 bg-emerald-600 text-white hover:bg-emerald-700"
+                  aria-label={runsLocally ? "Visualize code" : "Run the code"}
+                >
+                  {analyzing ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-2 h-4 w-4" />
+                  )}
+                  {analyzing
+                    ? runsLocally
+                      ? "Visualizing..."
+                      : language === "python"
+                        ? "Running real runtime..."
+                        : language === "go" || language === "ruby"
+                          ? "AI is simulating..."
+                          : "Compiling & running..."
+                    : "Visualize"}
+                </Button>
+                {analyzing && (
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={cancelVisualize}
+                    className="h-11 w-11 shrink-0 border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    aria-label="Cancel the running visualization"
+                    title="Cancel the in-flight run"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
                 )}
-                {analyzing
-                  ? runsLocally
-                    ? "Visualizing..."
-                    : language === "python"
-                      ? "Running real runtime..."
-                      : language === "go" || language === "ruby"
-                        ? "AI is simulating..."
-                        : "Compiling & running..."
-                  : "Visualize"}
-              </Button>
+              </div>
+              {prevRunStats && lastRunStats && (
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 p-3 text-xs">
+                  <div className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">
+                    <BarChart3 className="h-3.5 w-3.5" aria-hidden />
+                    Run comparison
+                    <span className="ml-auto font-normal text-zinc-400 dark:text-zinc-500">
+                      vs previous {langLabel(prevRunStats.language)} run
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    <div className="rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2">
+                      <div className="text-[10px] uppercase tracking-wide text-zinc-400 dark:text-zinc-500">Steps</div>
+                      <div className="mt-0.5 font-mono text-sm text-zinc-700 dark:text-zinc-200">
+                        {prevRunStats.steps} <span aria-hidden>&rarr;</span> {lastRunStats.steps}
+                        <span
+                          className={`ml-1 text-[11px] ${
+                            lastRunStats.steps > prevRunStats.steps
+                              ? "text-amber-600 dark:text-amber-400"
+                              : lastRunStats.steps < prevRunStats.steps
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-zinc-400 dark:text-zinc-500"
+                          }`}
+                        >
+                          {lastRunStats.steps === prevRunStats.steps
+                            ? "same"
+                            : `${lastRunStats.steps > prevRunStats.steps ? "+" : ""}${lastRunStats.steps - prevRunStats.steps}`}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2">
+                      <div className="text-[10px] uppercase tracking-wide text-zinc-400 dark:text-zinc-500">Output lines</div>
+                      <div className="mt-0.5 font-mono text-sm text-zinc-700 dark:text-zinc-200">
+                        {prevRunStats.outputLines} <span aria-hidden>&rarr;</span> {lastRunStats.outputLines}
+                        {prevRunStats.outputText !== lastRunStats.outputText && (
+                          <span className="ml-1 text-[11px] text-amber-600 dark:text-amber-400">changed</span>
+                        )}
+                        {prevRunStats.outputText === lastRunStats.outputText &&
+                          lastRunStats.outputLines > 0 && (
+                            <span className="ml-1 text-[11px] text-zinc-400 dark:text-zinc-500">same</span>
+                          )}
+                      </div>
+                    </div>
+                    <div className="rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2">
+                      <div className="text-[10px] uppercase tracking-wide text-zinc-400 dark:text-zinc-500">Big-O</div>
+                      <div className="mt-0.5 font-mono text-sm text-zinc-700 dark:text-zinc-200">
+                        {prevRunStats.estimate ?? "—"} <span aria-hidden>&rarr;</span> {lastRunStats.estimate ?? "—"}
+                        {prevRunStats.estimate && lastRunStats.estimate && prevRunStats.estimate !== lastRunStats.estimate && (
+                          <span className="ml-1 text-[11px] text-amber-600 dark:text-amber-400">changed</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
               <p className="text-center text-xs text-zinc-400 dark:text-zinc-500">{LANG_HINTS[language]}</p>
             </CardContent>
           </Card>
