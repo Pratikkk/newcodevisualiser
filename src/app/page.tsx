@@ -1469,7 +1469,7 @@ export default function Home() {
                   </Button>
                 </div>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2">
                 <Select value={language} onValueChange={changeLanguage}>
                   <SelectTrigger className="h-9 w-full" aria-label="Programming language">
                     <SelectValue />
@@ -1484,6 +1484,16 @@ export default function Home() {
                     <SelectItem value="sql">SQL</SelectItem>
                   </SelectContent>
                 </Select>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={autoDetectLanguage}
+                  className="h-9 w-9 shrink-0 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-800 dark:hover:text-emerald-300"
+                  aria-label="Auto-detect language from the code"
+                  title="Auto-detect the language of your code"
+                >
+                  <Wand2 className="h-4 w-4" />
+                </Button>
                 <Select onValueChange={loadSample} key={language}>
                   <SelectTrigger className="h-9 w-full" aria-label="Load example program">
                     <SelectValue placeholder="Try an example..." />
@@ -1496,17 +1506,6 @@ export default function Home() {
                     ))}
                   </SelectContent>
                 </Select>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={autoDetectLanguage}
-                  className="col-span-2 h-9 w-full border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-800 dark:hover:text-emerald-300"
-                  aria-label="Auto-detect language from the code"
-                  title="Auto-detect the language of your code"
-                >
-                  <Wand2 className="mr-2 h-4 w-4" />
-                  Auto-detect language
-                </Button>
               </div>
             </CardHeader>
             <CardContent className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
