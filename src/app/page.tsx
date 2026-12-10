@@ -1204,15 +1204,20 @@ export default function Home() {
   const changeLanguage = (lang: string) => {
     if (lang === language) return;
     setLanguage(lang);
-    const sample = SAMPLES.find((s) => s.language === lang);
-    if (sample) {
-      setCode(sample.code);
-      visualize(sample.code, lang);
-    } else {
-      setResult(null);
-      stop();
-      setStepIdx(0);
+    // Own-code-first: never overwrite code the user has written. Only seed a
+    // sample when the editor is empty; otherwise keep their code untouched and
+    // just reset the stale visualization from the previous language.
+    if (!code.trim()) {
+      const sample = SAMPLES.find((s) => s.language === lang);
+      if (sample) {
+        setCode(sample.code);
+        visualize(sample.code, lang);
+        return;
+      }
     }
+    setResult(null);
+    stop();
+    setStepIdx(0);
   };
 
   // --------------------------- language auto-detection ---------------------------

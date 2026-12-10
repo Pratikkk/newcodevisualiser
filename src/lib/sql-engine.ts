@@ -159,6 +159,9 @@ class SqlError extends Error {
 interface Tok {
   t: "word" | "num" | "str" | "punc" | "op";
   v: string;
+  /** double-quoted token — commonly a beginner's string literal, though
+   *  standard SQL uses double quotes for identifiers */
+  q?: boolean;
 }
 
 const KEYWORDS = new Set([
@@ -208,7 +211,9 @@ function tokenize(s: string): Tok[] {
         }
       }
       if (!closed) throw new SqlError(`Unclosed quote starting at "${s.slice(i, i + 20)}..."`);
-      toks.push({ t: c === "'" ? "str" : "word", v: val });
+      const tok: Tok = { t: c === "'" ? "str" : "word", v: val };
+      if (c === '"') tok.q = true;
+      toks.push(tok);
       i = j + 1;
       continue;
     }
@@ -315,6 +320,9 @@ type Operand = {
   col?: string;
   val?: SqlValue;
   bool?: boolean;
+  /** literal fallback for a double-quoted token: try the column first, then
+   *  treat the quoted text as a beginner-style string literal */
+  lit?: SqlValue;
   /** aggregate expression, e.g. COUNT(*) — allowed in HAVING */
   agg?: { fn: string; arg: string };
 };
@@ -354,6 +362,10 @@ function parseOperand(p: Parser): Operand {
     if (up === "NULL") return { val: null };
     if (up === "TRUE") return { bool: true };
     if (up === "FALSE") return { bool: false };
+    // double-quoted token: usually a beginner writing "Ada" as a string
+    // literal — resolve as a column when one matches, else fall back to the
+    // literal text
+    if (t.q) return { col: t.v, lit: t.v };
     // qualified column reference like users.id
     if (p.isPunc(".")) {
       p.next();
@@ -475,7 +487,11 @@ function resolveOperand(
     const idx = resolver
       ? resolver(op.col)
       : columns.findIndex((c) => c.toLowerCase() === op.col!.toLowerCase());
-    if (idx < 0) throw new SqlError(`Unknown column "${op.col}"`);
+    if (idx < 0) {
+      // a double-quoted token that matched no column is a string literal
+      if (op.lit !== undefined) return op.lit;
+      throw new SqlError(`Unknown column "${op.col}"`);
+    }
     return row[idx] ?? null;
   }
   if (op.bool !== undefined) return op.bool;
@@ -861,6 +877,8 @@ function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): Sql
         if (up === "NULL") vals.push(null);
         else if (up === "TRUE") vals.push(1);
         else if (up === "FALSE") vals.push(0);
+        // double-quoted token inside VALUES: beginner-style string literal
+        else if (t.q) vals.push(t.v);
         else throw new SqlError(`Use a literal value, not "${t.v}", inside VALUES`);
       } else throw new SqlError(`Unexpected token "${t.v}" inside VALUES`);
       if (!p.eatPunc(",")) break;
@@ -1429,6 +1447,8 @@ function parseUpdate(p: Parser, db: SqlTable[], line: number, text: string): Sql
       if (up === "NULL") val = null;
       else if (up === "TRUE") val = 1;
       else if (up === "FALSE") val = 0;
+      // double-quoted token in SET: beginner-style string literal
+      else if (t.q) val = t.v;
       else throw new SqlError(`SET needs a literal value, not "${t.v}"`);
     } else throw new SqlError(`Unexpected token "${t.v}" in SET`);
     sets.push({ col, val });
