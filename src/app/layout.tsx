@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
@@ -32,6 +32,15 @@ export const metadata: Metadata = {
     description: "Interactive code execution with flowcharts and AI explanations",
     type: "website",
   },
+};
+
+// Browser UI theming: the mobile address bar / OS chrome follows the app theme,
+// and the PWA gets a matching theme color for standalone mode.
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
+  ],
 };
 
 export default function RootLayout({

@@ -2957,8 +2957,8 @@ export default function Home() {
       )}
 
       {/* sticky footer */}
-      <footer className="mt-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
-        <div className="mx-auto flex h-11 w-full max-w-[1680px] items-center justify-between px-4 text-xs text-zinc-400 dark:text-zinc-500">
+      <footer className="mt-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto flex min-h-11 w-full max-w-[1680px] flex-wrap items-center justify-between gap-y-1 px-4 py-1 text-xs text-zinc-400 dark:text-zinc-500 sm:h-11 sm:flex-nowrap sm:py-0">
           <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
           <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python &amp; Ruby execute on real WebAssembly runtimes in your browser; C++, Java &amp; Go really compile &amp; run on the server (output genuine, steps AI-inferred where noted).</span>
         </div>
