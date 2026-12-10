@@ -33,6 +33,8 @@ import { AiTutorPanel } from "@/components/visualizer/AiTutorPanel";
 import { CallStackPanel } from "@/components/visualizer/CallStackPanel";
 import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
 import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
+import { DataStructuresPanel } from "@/components/visualizer/DataStructuresPanel";
+import { DomPanel } from "@/components/visualizer/DomPanel";
 import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
 import { QuizPanel } from "@/components/visualizer/QuizPanel";
 import { BugHuntPanel } from "@/components/visualizer/BugHuntPanel";
@@ -1187,6 +1189,11 @@ export default function Home() {
     [steps, stepIdx, flow],
   );
 
+  // the DOM tab appears only for programs that touch the virtual DOM
+  const hasDom = useMemo(() => steps.some((s) => s.dom), [steps]);
+  const currentDom = currentStep?.dom;
+  const prevDom = clampedStepIdx > 0 ? steps[clampedStepIdx - 1]?.dom : undefined;
+
   const langSamples = useMemo(() => SAMPLES.filter((s) => s.language === language), [language]);
 
   // --------------------------- learning & engagement ------------------------
@@ -1517,6 +1524,9 @@ export default function Home() {
     const el = outputRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [outputsSoFar.length]);
+
+  // touch swipe on the step strip: left = next step, right = previous
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
 
   const atEnd = steps.length > 0 && stepIdx >= steps.length - 1;
   const paneKey = `${leftCollapsed ? "1" : "0"}${centerCollapsed ? "1" : "0"}${rightCollapsed ? "1" : "0"}`;
@@ -2237,7 +2247,7 @@ export default function Home() {
                     ) : null}
                   </div>
 
-                  {/* current step strip */}
+                  {/* current step strip — swipe left/right to step on touch devices */}
                   <div
                     className={`rounded-lg border px-3 py-2 text-sm ${
                       currentStep?.error
@@ -2246,6 +2256,20 @@ export default function Home() {
                     }`}
                     role="status"
                     aria-live="polite"
+                    onTouchStart={(e) => {
+                      swipeStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                    }}
+                    onTouchEnd={(e) => {
+                      const s = swipeStart.current;
+                      swipeStart.current = null;
+                      if (!s || steps.length < 2) return;
+                      const dx = e.changedTouches[0].clientX - s.x;
+                      const dy = e.changedTouches[0].clientY - s.y;
+                      if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                        if (dx < 0) requestNext();
+                        else requestPrev();
+                      }
+                    }}
                   >
                     {currentStep?.error ? (
                       <span className="font-medium">Runtime error: {currentStep.error}</span>
@@ -2273,6 +2297,13 @@ export default function Home() {
                         )}
                         {currentStep && currentStep.line > 0 && (
                           <span className="ml-auto shrink-0 text-xs text-emerald-600 dark:text-emerald-400/70">line {currentStep.line}</span>
+                        )}
+                        {steps.length > 1 && (
+                          <span className="flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-emerald-500/80 md:hidden" aria-hidden>
+                            <ChevronLeft className="h-3 w-3" />
+                            swipe
+                            <ChevronRight className="h-3 w-3" />
+                          </span>
                         )}
                       </span>
                     )}
@@ -2307,7 +2338,8 @@ export default function Home() {
                     )}
                   </div>
 
-                  {/* controls */}
+                  {/* controls — grouped surface on mobile, plain on desktop */}
+                  <div className="relative -mx-1 rounded-xl bg-white/95 px-1 py-1.5 shadow-sm ring-1 ring-zinc-200/80 backdrop-blur dark:bg-zinc-900/95 dark:ring-zinc-800/80 xl:m-0 xl:bg-transparent xl:p-0 xl:shadow-none xl:ring-0 xl:backdrop-blur-none">
                   <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-1">
                       <Button
@@ -2486,6 +2518,7 @@ export default function Home() {
                       )}
                     </div>
                   </div>
+                  </div>
                 </>
               ) : (
                 <div className="flex min-h-[420px] flex-1 flex-col items-center justify-center gap-5 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-900/40 px-6 py-8 text-center">
@@ -2591,6 +2624,28 @@ export default function Home() {
                     </TabsTrigger>
                   )}
                   <TabsTrigger value="memory" className="shrink-0 px-2.5 text-[11px]" title="Memory view">Memory</TabsTrigger>
+                  {!isSql && (
+                    <TabsTrigger
+                      value="data"
+                      className="shrink-0 px-2.5 text-[11px]"
+                      title="Advanced data views — array bar charts, pointer chips, matrices, step diff"
+                    >
+                      Data
+                    </TabsTrigger>
+                  )}
+                  {hasDom && (
+                    <TabsTrigger
+                      value="dom"
+                      className="relative shrink-0 px-2.5 text-[11px]"
+                      title="Virtual DOM — watch the DOM tree grow step by step"
+                    >
+                      DOM
+                      <span
+                        aria-hidden
+                        className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900"
+                      />
+                    </TabsTrigger>
+                  )}
                   <TabsTrigger value="stack" className="shrink-0 px-2.5 text-[11px]" title="Call stack">Stack</TabsTrigger>
                   <TabsTrigger value="tree" className="shrink-0 px-2.5 text-[11px]" title="Recursion tree">Tree</TabsTrigger>
                   <TabsTrigger value="complexity" className="shrink-0 px-2.5 text-[11px]" title="Time complexity">Big-O</TabsTrigger>
@@ -2798,6 +2853,23 @@ export default function Home() {
                   />
                 </TabsContent>
 
+                {!isSql && (
+                  <TabsContent value="data" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                    <DataStructuresPanel
+                      vars={currentStep?.vars ?? []}
+                      changedNames={changedNames}
+                      prevVars={stepIdx > 0 ? steps[stepIdx - 1]?.vars : undefined}
+                      stepIdx={Math.min(stepIdx, steps.length - 1)}
+                    />
+                  </TabsContent>
+                )}
+
+                {hasDom && (
+                  <TabsContent value="dom" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
+                    <DomPanel snap={currentDom} prevSnap={prevDom} stepIdx={Math.min(stepIdx, steps.length - 1)} />
+                  </TabsContent>
+                )}
+
                 <TabsContent value="stack" className="mt-0 flex min-h-0 flex-1 data-[state=inactive]:hidden">
                   <CallStackPanel frames={currentStep?.stack} />
                 </TabsContent>
@@ -2957,12 +3029,69 @@ export default function Home() {
       )}
 
       {/* sticky footer */}
-      <footer className="mt-auto border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pb-[env(safe-area-inset-bottom)]">
+      <footer className="mt-auto border-t border-zinc-200 bg-white pb-[calc(env(safe-area-inset-bottom)+64px)] dark:border-zinc-800 dark:bg-zinc-900 xl:pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto flex min-h-11 w-full max-w-[1680px] flex-wrap items-center justify-between gap-y-1 px-4 py-1 text-xs text-zinc-400 dark:text-zinc-500 sm:h-11 sm:flex-nowrap sm:py-0">
           <span>Code Visualizer — step-through flowcharts, breakpoints, insights, shareable links &amp; AI tutoring</span>
           <span className="hidden sm:inline">JavaScript &amp; SQL run in your browser. Python &amp; Ruby execute on real WebAssembly runtimes in your browser; C++, Java &amp; Go really compile &amp; run on the server (output genuine, steps AI-inferred where noted).</span>
         </div>
       </footer>
+
+      {/* fixed mobile step bar — stepping is always one thumb-tap away */}
+      {steps.length > 0 && !focusMode && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95 xl:hidden"
+          role="toolbar"
+          aria-label="Playback controls"
+        >
+          <div className="mx-auto flex w-full max-w-[1680px] items-center gap-2 px-3 py-2">
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              onClick={requestPrev}
+              disabled={stepIdx <= 0}
+              aria-label="Previous step"
+            >
+              <SkipBack className="h-4 w-4" />
+            </Button>
+            <Button
+              onClick={() => {
+                if (predictMode) return;
+                if (atEnd) {
+                  setStepIdx(0);
+                  setPausedByBreakpoint(false);
+                  setPlaying(true);
+                } else {
+                  setPausedByBreakpoint(false);
+                  setPlaying((p) => !p);
+                }
+              }}
+              className="h-11 flex-1 bg-emerald-600 text-white hover:bg-emerald-700"
+              aria-label={playing ? "Pause" : "Play"}
+              title={predictMode ? "Playback is disabled while Predict mode is on" : undefined}
+            >
+              {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              <span className="ml-1.5 text-sm font-medium">{playing ? "Pause" : "Play"}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              onClick={requestNext}
+              disabled={atEnd}
+              aria-label="Next step"
+            >
+              <SkipForward className="h-4 w-4" />
+            </Button>
+            <span
+              className="w-16 shrink-0 text-center font-mono text-xs text-zinc-500 dark:text-zinc-400"
+              aria-label="Current step"
+            >
+              {Math.min(stepIdx, steps.length - 1)}/{Math.max(steps.length - 1, 0)}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

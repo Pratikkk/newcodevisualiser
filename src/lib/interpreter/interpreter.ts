@@ -4,8 +4,10 @@
 // a human-readable description, a snapshot of all variables and any output.
 // Supports objects, classes (with `this`), arrow/function expressions,
 // for-of/for-in, do-while, switch, try/catch/finally, destructuring, spread,
-// template literals, nullish coalescing, optional chaining, and a set of
-// native globals (parseInt, JSON, Object, Array.isArray, ...).
+// template literals, nullish coalescing, native globals (parseInt, JSON,
+// Object, Array.isArray, ...), Set/Map, and a tiny virtual DOM: programs can
+// call document.createElement / appendChild / setAttribute / ... and every
+// mutation snapshots the DOM tree into the trace for the DOM tab.
 // ---------------------------------------------------------------------------
 
 import { Expr, FuncDecl, Stmt, exprSrc, stmtSrc } from "./parser";
@@ -27,6 +29,8 @@ export interface ExecStep {
   stack?: StackFrame[];
   /** for decision-node steps: the evaluated boolean of the condition */
   decisionValue?: boolean;
+  /** virtual DOM tree snapshot (stable object reference between mutations) */
+  dom?: DomSnapNode;
 }
 
 export interface StackFrame {
@@ -115,6 +119,184 @@ function isMapVal(v: unknown): v is MapVal {
   return typeof v === "object" && v !== null && !isClass(v) && Array.isArray((v as MapVal).__map);
 }
 
+/**
+ * The virtual DOM: elements built through `document.createElement` inside the
+ * sandbox. Tagged records keep the shape JSON-serializable for the trace
+ * pipeline and let the DOM tab render the growing tree step by step.
+ */
+export type DomVal = {
+  __dom: true;
+  tag: string; // lowercase tag name; "#text" for text nodes
+  text: string; // text content (textContent backing store)
+  attrs: Record<string, string>;
+  children: DomVal[];
+  style: Record<string, string>;
+  /** dunder key so JSON.stringify cleanup skips the parent back-reference */
+  __parent: DomVal | null;
+};
+
+/** JSON-serializable snapshot of one DOM node, attached to ExecStep.dom */
+export interface DomSnapNode {
+  tag: string;
+  id?: string;
+  cls?: string;
+  text?: string;
+  children: DomSnapNode[];
+}
+
+function isDomVal(v: unknown): v is DomVal {
+  return typeof v === "object" && v !== null && (v as DomVal).__dom === true;
+}
+
+function newEl(tag: string): DomVal {
+  return {
+    __dom: true,
+    tag: tag.toLowerCase(),
+    text: "",
+    attrs: {},
+    children: [],
+    style: {},
+    __parent: null,
+  };
+}
+
+const MAX_DOM_DEPTH = 12;
+const MAX_DOM_CHILDREN = 40;
+
+/** Snapshot the virtual DOM tree rooted at `v` into a plain JSON shape. */
+function serializeDom(v: DomVal, depth = 0): DomSnapNode {
+  const snap: DomSnapNode = { tag: v.tag, children: [] };
+  if (v.attrs.id) snap.id = v.attrs.id;
+  if (v.attrs.class) snap.cls = v.attrs.class;
+  if (v.text) snap.text = v.text.length > 48 ? `${v.text.slice(0, 45)}…` : v.text;
+  if (depth >= MAX_DOM_DEPTH) return snap;
+  for (const c of v.children.slice(0, MAX_DOM_CHILDREN)) {
+    snap.children.push(serializeDom(c, depth + 1));
+  }
+  if (v.children.length > MAX_DOM_CHILDREN) {
+    snap.children.push({
+      tag: "#more",
+      text: `+${v.children.length - MAX_DOM_CHILDREN} more nodes`,
+      children: [],
+    });
+  }
+  return snap;
+}
+
+/** Append `child` to `parent`, detaching it from any previous parent first. */
+function domAppend(parent: DomVal, child: DomVal): void {
+  if (child.__parent) {
+    const siblings = child.__parent.children;
+    const i = siblings.indexOf(child);
+    if (i >= 0) siblings.splice(i, 1);
+  }
+  parent.children.push(child);
+  child.__parent = parent;
+}
+
+function classListArr(el: DomVal): string[] {
+  return el.attrs.class ? el.attrs.class.split(/\s+/).filter(Boolean) : [];
+}
+
+function setClassList(el: DomVal, arr: string[]): void {
+  if (arr.length > 0) el.attrs.class = arr.join(" ");
+  else delete el.attrs.class;
+}
+
+const VOID_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"]);
+
+/** Minimal HTML parser for innerHTML assignment: well-formed tags + text. */
+function parseHtml(src: string): DomVal[] {
+  const roots: DomVal[] = [];
+  const stack: DomVal[] = [];
+  let i = 0;
+  const attach = (node: DomVal) => {
+    if (stack.length > 0) domAppend(stack[stack.length - 1], node);
+    else roots.push(node);
+  };
+  while (i < src.length) {
+    if (src.startsWith("<", i) && !src.startsWith("</", i)) {
+      const m = /^<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[\w-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>/.exec(src.slice(i));
+      if (m) {
+        const el = newEl(m[1].toLowerCase());
+        const attrRe = /([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+        let am: RegExpExecArray | null;
+        while ((am = attrRe.exec(m[2])) !== null) {
+          el.attrs[am[1].toLowerCase()] = am[2] ?? am[3] ?? am[4] ?? "";
+        }
+        attach(el);
+        if (m[3] !== "/" && !VOID_TAGS.has(el.tag)) stack.push(el);
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (src.startsWith("</", i)) {
+      const end = src.indexOf(">", i);
+      if (end < 0) break;
+      stack.pop();
+      i = end + 1;
+      continue;
+    }
+    const next = src.indexOf("<", i);
+    const end = next < 0 ? src.length : next;
+    const text = src.slice(i, end);
+    if (text.trim() !== "") {
+      const node = newEl("#text");
+      node.text = text;
+      attach(node);
+    }
+    i = end;
+  }
+  return roots;
+}
+
+/** Serialize element children back to an HTML string (innerHTML getter). */
+function buildHtml(nodes: DomVal[]): string {
+  return nodes
+    .map((n) => {
+      if (n.tag === "#text") return n.text;
+      const attrs = Object.entries(n.attrs)
+        .map(([k, v]) => ` ${k}="${v}"`)
+        .join("");
+      if (VOID_TAGS.has(n.tag)) return `<${n.tag}${attrs}>`;
+      return `<${n.tag}${attrs}>${n.text}${buildHtml(n.children)}</${n.tag}>`;
+    })
+    .join("");
+}
+
+/** Parse "color: red; font-size: 12px" into a style record. */
+function parseStyle(src: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of src.split(";")) {
+    const idx = part.indexOf(":");
+    if (idx > 0) out[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+  }
+  return out;
+}
+
+function domMatches(el: DomVal, sel: string): boolean {
+  const s = sel.trim();
+  if (s.startsWith("#")) return el.attrs.id === s.slice(1);
+  if (s.startsWith(".")) return classListArr(el).includes(s.slice(1));
+  return el.tag === s.toLowerCase();
+}
+
+function domQuery(root: DomVal, sel: string): DomVal | null {
+  for (const c of root.children) {
+    if (domMatches(c, sel)) return c;
+    const hit = domQuery(c, sel);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function domQueryAll(root: DomVal, sel: string, out: DomVal[]): void {
+  for (const c of root.children) {
+    if (domMatches(c, sel)) out.push(c);
+    domQueryAll(c, sel, out);
+  }
+}
+
 /** SameValueZero key equality — primitives compare by value (incl. NaN), objects by identity. */
 function keyEq(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -185,9 +367,21 @@ export function formatValue(v: unknown, depth = 0): string {
   if (isClass(v)) return `class ${v.name}`;
   if (Array.isArray(v)) {
     if (depth > 1) return "[...]";
-    const items = v.slice(0, 6).map((x) => formatValue(x, depth + 1));
-    if (v.length > 6) items.push(`...(${v.length - 6} more)`);
+    const items = v.slice(0, 10).map((x) => formatValue(x, depth + 1));
+    if (v.length > 10) items.push(`...(${v.length - 10} more)`);
     return `[${items.join(", ")}]`;
+  }
+  if (isDomVal(v)) {
+    if (v.tag === "#text") {
+      const t = v.text.length > 20 ? `${v.text.slice(0, 17)}…` : v.text;
+      return `#text "${t}"`;
+    }
+    if (depth > 1) return `<${v.tag}…>`;
+    const bits: string[] = [];
+    if (v.attrs.id) bits.push(`id="${v.attrs.id}"`);
+    if (v.attrs.class) bits.push(`class="${v.attrs.class}"`);
+    const inner = v.text ? (v.text.length > 16 ? `${v.text.slice(0, 13)}…` : v.text) : v.children.length > 0 ? "…" : "";
+    return `<${v.tag}${bits.length > 0 ? " " + bits.join(" ") : ""}>${inner}`;
   }
   if (isRecord(v)) {
     const rec = v as Record<string, unknown>;
@@ -276,9 +470,20 @@ class Tracer {
   out: string[] = [];
   curEnv: Env;
   stack: StackFrame[] = [];
+  /** root of the sandbox virtual DOM (document.body) — null until used */
+  domRoot: DomVal | null = null;
+  /** latest serialized DOM snapshot, reused across steps until a mutation */
+  domSnap: DomSnapNode | null = null;
+  domVersion = 0;
+  private domSnapVersion = -1;
 
   constructor(env: Env) {
     this.curEnv = env;
+  }
+
+  /** bump whenever the program mutates the virtual DOM */
+  touchDom() {
+    this.domVersion++;
   }
 
   push(nodeId: string, desc: string, line: number, output?: string, error?: string, decisionValue?: boolean) {
@@ -304,7 +509,25 @@ class Tracer {
         line,
       );
     }
-    this.steps.push({ nodeId, desc, line, vars, output, error, stack: [...this.stack], decisionValue });
+    // serialize the DOM tree only when a mutation happened since the last
+    // step — unchanged steps reuse the same snapshot object reference
+    let dom = this.domSnap;
+    if (this.domRoot && this.domVersion !== this.domSnapVersion) {
+      dom = serializeDom(this.domRoot);
+      this.domSnap = dom;
+      this.domSnapVersion = this.domVersion;
+    }
+    this.steps.push({
+      nodeId,
+      desc,
+      line,
+      vars,
+      output,
+      error,
+      stack: [...this.stack],
+      decisionValue,
+      dom: dom ?? undefined,
+    });
   }
 
   /** capture output without a flowchart step (e.g. log inside arrow internals) */
@@ -380,6 +603,8 @@ class Interpreter {
   private openCallIds: number[] = [];
   /** node id used for steps created inside arrow/fn-expr bodies (no meta) */
   private inlineNode = "";
+  /** root element of the sandbox virtual DOM (document.body) */
+  private domBody: DomVal | null = null;
 
   constructor(meta: FlowMeta) {
     this.meta = meta;
@@ -395,6 +620,7 @@ class Interpreter {
     const global = new Env("global", builtins);
     this.tracer = new Tracer(global);
     this.tracer.curEnv = global;
+    this.tracer.domRoot = this.domBody;
     let error: string | undefined;
     let errorLine: number | undefined;
 
@@ -420,6 +646,7 @@ class Interpreter {
       desc: error ? "Program stopped with an error" : "Program finished",
       line: 0,
       vars: this.tracer.steps.length > 0 ? this.tracer.steps[this.tracer.steps.length - 1].vars : [],
+      dom: this.tracer.domSnap ?? undefined,
       error,
     };
     this.tracer.steps.push(endStep);
@@ -455,6 +682,65 @@ class Interpreter {
       { __class: true, name: "Error", methods: [], closure: env } as ClassValue,
       true,
     );
+    // the `document` namespace backing the DOM visualization tab: a tiny
+    // virtual DOM whose mutations snapshot into the trace. Declared in the
+    // builtins scope so it never appears in vars snapshots.
+    const body = newEl("body");
+    const touch = () => this.tracer?.touchDom();
+    const documentNs: Record<string, unknown> = {
+      body,
+      createElement: {
+        __native: true,
+        name: "document.createElement",
+        fn: (a: unknown[]) => {
+          const tag = typeof a[0] === "string" && a[0].trim() !== "" ? a[0].trim() : "div";
+          touch();
+          return newEl(tag);
+        },
+      } as NativeFn,
+      createTextNode: {
+        __native: true,
+        name: "document.createTextNode",
+        fn: (a: unknown[]) => {
+          const node = newEl("#text");
+          node.text = jsToString(a[0]);
+          touch();
+          return node;
+        },
+      } as NativeFn,
+      getElementById: {
+        __native: true,
+        name: "document.getElementById",
+        fn: (a: unknown[]) => {
+          const id = jsToString(a[0]);
+          const find = (n: DomVal): DomVal | null => {
+            if (n.attrs.id === id) return n;
+            for (const c of n.children) {
+              const hit = find(c);
+              if (hit) return hit;
+            }
+            return null;
+          };
+          return find(body);
+        },
+      } as NativeFn,
+      querySelector: {
+        __native: true,
+        name: "document.querySelector",
+        fn: (a: unknown[]) => domQuery(body, jsToString(a[0])),
+      } as NativeFn,
+      querySelectorAll: {
+        __native: true,
+        name: "document.querySelectorAll",
+        fn: (a: unknown[]) => {
+          const out: DomVal[] = [];
+          domQueryAll(body, jsToString(a[0]), out);
+          return out;
+        },
+      } as NativeFn,
+    };
+    env.declare("document", documentNs, true);
+    this.domBody = body;
   }
 
   execSeq(stmts: Stmt[], env: Env) {
@@ -889,6 +1175,46 @@ class Interpreter {
     }
     if (expr.target.kind === "Member" && !expr.target.computed) {
       const obj = this.evalExpr(expr.target.obj, env);
+      // DOM element property assignment (el.textContent = ..., el.id = ...)
+      if (isDomVal(obj)) {
+        const el = obj;
+        if (expr.op !== "=") {
+          throw new RuntimeErrorX(`.${expr.target.prop} compound assignment is not supported on DOM elements`, expr.line);
+        }
+        switch (expr.target.prop) {
+          case "textContent":
+          case "innerText":
+            el.text = jsToString(value);
+            el.children = [];
+            this.tracer.touchDom();
+            return;
+          case "innerHTML": {
+            el.children = parseHtml(jsToString(value));
+            for (const c of el.children) c.__parent = el;
+            el.text = "";
+            this.tracer.touchDom();
+            return;
+          }
+          case "id":
+            el.attrs.id = jsToString(value);
+            this.tracer.touchDom();
+            return;
+          case "className":
+          case "class":
+            el.attrs.class = jsToString(value);
+            this.tracer.touchDom();
+            return;
+          case "style":
+            if (typeof value === "string") el.style = parseStyle(value);
+            else if (isRecord(value)) el.style = { ...(value as Record<string, string>) };
+            return;
+          default:
+            throw new RuntimeErrorX(
+              `Cannot assign to '.${expr.target.prop}' on a DOM element — use setAttribute()`,
+              expr.line,
+            );
+        }
+      }
       if (isRecord(obj)) {
         const rec = obj as Record<string, unknown>;
         if (expr.op === "=") {
@@ -1204,6 +1530,79 @@ class Interpreter {
       if (e.prop === "size") return obj.__map.length;
       throw new RuntimeErrorX(`Map has no property '.${e.prop}'`, e.line);
     }
+    if (isDomVal(obj)) {
+      const el = obj;
+      switch (e.prop) {
+        case "textContent":
+        case "innerText":
+          return el.text;
+        case "innerHTML":
+          return buildHtml(el.children);
+        case "id":
+          return el.attrs.id ?? "";
+        case "className":
+        case "class":
+          return el.attrs.class ?? "";
+        case "tagName":
+        case "tag":
+          return el.tag;
+        case "children":
+          return [...el.children];
+        case "childElementCount":
+          return el.children.length;
+        case "style":
+          return el.style;
+        case "classList":
+          return {
+            add: {
+              __native: true,
+              name: "classList.add",
+              fn: (a: unknown[]) => {
+                const arr = classListArr(el);
+                for (const x of a) {
+                  const c = jsToString(x);
+                  if (c && !arr.includes(c)) arr.push(c);
+                }
+                setClassList(el, arr);
+                this.tracer.touchDom();
+              },
+            } as NativeFn,
+            remove: {
+              __native: true,
+              name: "classList.remove",
+              fn: (a: unknown[]) => {
+                const drop = new Set(a.map((x) => jsToString(x)));
+                setClassList(
+                  el,
+                  classListArr(el).filter((c) => !drop.has(c)),
+                );
+                this.tracer.touchDom();
+              },
+            } as NativeFn,
+            toggle: {
+              __native: true,
+              name: "classList.toggle",
+              fn: (a: unknown[]) => {
+                const c = jsToString(a[0]);
+                const arr = classListArr(el);
+                const i = arr.indexOf(c);
+                if (i >= 0) arr.splice(i, 1);
+                else arr.push(c);
+                setClassList(el, arr);
+                this.tracer.touchDom();
+                return i < 0;
+              },
+            } as NativeFn,
+            contains: {
+              __native: true,
+              name: "classList.contains",
+              fn: (a: unknown[]) => classListArr(el).includes(jsToString(a[0])),
+            } as NativeFn,
+          };
+        default:
+          throw new RuntimeErrorX(`DOM element has no property '.${e.prop}'`, e.line);
+      }
+    }
     if (isRecord(obj)) {
       const rec = obj as Record<string, unknown>;
       if (rec.__error && e.prop === "message") return rec.message;
@@ -1481,6 +1880,82 @@ class Interpreter {
             return m.map(([k, v]) => [k, v]);
           default:
             throw new RuntimeErrorX(`Map method '.${callee.prop}()' is not supported`, e.line);
+        }
+      }
+
+      // DOM element methods (virtual DOM backing the DOM visualization tab)
+      if (isDomVal(obj)) {
+        const el = obj;
+        const args = callArgs();
+        switch (callee.prop) {
+          case "appendChild": {
+            const child = args[0];
+            if (!isDomVal(child)) {
+              throw new RuntimeErrorX(".appendChild() requires a DOM element", e.line);
+            }
+            domAppend(el, child);
+            this.tracer.touchDom();
+            return child;
+          }
+          case "append": {
+            for (const a of args) {
+              if (isDomVal(a)) domAppend(el, a);
+              else {
+                const t = newEl("#text");
+                t.text = jsToString(a);
+                domAppend(el, t);
+              }
+            }
+            this.tracer.touchDom();
+            return undefined;
+          }
+          case "removeChild": {
+            const child = args[0];
+            const i = isDomVal(child) ? el.children.indexOf(child) : -1;
+            if (i < 0) {
+              throw new RuntimeErrorX(".removeChild() — node is not a child of this element", e.line);
+            }
+            el.children.splice(i, 1);
+            child.__parent = null;
+            this.tracer.touchDom();
+            return child;
+          }
+          case "remove": {
+            if (el.__parent) {
+              const i = el.__parent.children.indexOf(el);
+              if (i >= 0) el.__parent.children.splice(i, 1);
+              el.__parent = null;
+              this.tracer.touchDom();
+            }
+            return undefined;
+          }
+          case "setAttribute":
+            el.attrs[jsToString(args[0])] = jsToString(args[1]);
+            this.tracer.touchDom();
+            return undefined;
+          case "getAttribute":
+            return el.attrs[jsToString(args[0])] ?? null;
+          case "removeAttribute":
+            delete el.attrs[jsToString(args[0])];
+            this.tracer.touchDom();
+            return undefined;
+          case "hasAttribute":
+            return jsToString(args[0]) in el.attrs;
+          case "contains": {
+            const target = args[0];
+            const dfs = (n: DomVal): boolean =>
+              n === target || n.children.some((c) => dfs(c));
+            return isDomVal(target) && dfs(el);
+          }
+          case "querySelector":
+            return domQuery(el, jsToString(args[0]));
+          case "querySelectorAll": {
+            const out: DomVal[] = [];
+            domQueryAll(el, jsToString(args[0]), out);
+            return out;
+          }
+          default:
+            throw new RuntimeErrorX(`DOM element method '.${callee.prop}()' is not supported`, e.line);
         }
       }
 

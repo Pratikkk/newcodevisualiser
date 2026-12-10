@@ -424,6 +424,36 @@ let total = hanoi(3, "A", "C", "B");
 console.log("total moves: " + total);`,
   },
   {
+    id: "js-dom-builder",
+    name: "DOM Builder",
+    description: "Create elements, set attributes and append them to document.body — watch the DOM tree grow",
+    language: "javascript",
+    code: `// Build a page structure in the virtual DOM
+let heading = document.createElement("h1");
+heading.textContent = "My Day";
+
+let list = document.createElement("ul");
+list.id = "todo";
+
+let tasks = ["Read", "Code", "Sleep"];
+for (const task of tasks) {
+  let item = document.createElement("li");
+  item.className = "task";
+  item.textContent = task;
+  list.appendChild(item);
+}
+
+let app = document.createElement("div");
+app.id = "app";
+app.setAttribute("class", "container");
+app.appendChild(heading);
+app.appendChild(list);
+
+document.body.appendChild(app);
+console.log("appended: " + app.id);
+console.log("children: " + document.body.children.length);`,
+  },
+  {
     id: "js-matrix-multiply",
     name: "Matrix Multiply (2D arrays)",
     description: "Triple nested loops over 2D arrays — O(n^3) complexity",
