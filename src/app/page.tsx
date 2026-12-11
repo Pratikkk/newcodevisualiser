@@ -24,6 +24,13 @@ import { STEP_FILTERS, StepFilterKey, applyStepFilter, nearestFiltered } from "@
 import { classifyStepSound, sfx } from "@/lib/sounds";
 import { copyText, downloadText } from "@/lib/csv";
 import { loadSrs, reviewStats } from "@/lib/srs";
+import {
+  addRecentSnippet,
+  loadRecentSnippets,
+  persistRecentSnippets,
+  removeRecentSnippet,
+  type RecentSnippet,
+} from "@/lib/recent-snippets";
 import { Bug } from "lucide-react";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
@@ -49,6 +56,7 @@ import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
 import { SqlLearnPanel } from "@/components/visualizer/SqlLearnPanel";
 import { ProgressPanel } from "@/components/visualizer/ProgressPanel";
 import { CommandPalette, type PaletteCommand } from "@/components/visualizer/CommandPalette";
+import { RecentSnippets } from "@/components/visualizer/RecentSnippets";
 import { ThemeToggle } from "@/components/theme-toggle";
 import {
   applyEvents,
@@ -91,6 +99,7 @@ import {
   Flame,
   CircleDot,
   HelpCircle,
+  History,
   Keyboard,
   Share2,
   BarChart3,
@@ -348,6 +357,7 @@ export default function Home() {
   const [schemaOpen, setSchemaOpen] = useState(false);
   // query history: last SQL scripts that were actually run (persisted)
   const [sqlHistory, setSqlHistory] = useState<string[]>([]);
+  const [recentSnips, setRecentSnips] = useState<RecentSnippet[]>([]);
   const [loop, setLoop] = useState(false);
   const [narrate, setNarrate] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
@@ -464,6 +474,7 @@ export default function Home() {
     } catch {
       /* corrupted history — start fresh */
     }
+    setRecentSnips(loadRecentSnippets());
     try {
       const tab = localStorage.getItem("cv-side-tab");
       if (typeof tab === "string" && tab) setSideTab(tab);
@@ -1487,6 +1498,47 @@ export default function Home() {
     visualize(code, useLang);
   }, [code, language, visualize, toast]);
 
+  // --------------------------- recently visualised snippets ------------------
+  // Every completed visualisation (any language, success or failure) is saved
+  // to a small localStorage-backed history so the user can jump back to it.
+  // vizCode is only set once a run finishes, so it is the completion signal.
+  useEffect(() => {
+    if (!vizCode) return;
+    const lang = lastRunRef.current?.lang ?? language;
+    const ok = !result?.parseError && !result?.runtimeError && steps.length > 0;
+    setRecentSnips((list) => {
+      const next = addRecentSnippet(list, { language: lang, code: vizCode, ok, steps: steps.length });
+      persistRecentSnippets(next);
+      return next;
+    });
+  }, [vizCode]);
+
+  const loadRecentSnippet = useCallback(
+    (snippet: RecentSnippet) => {
+      setCode(snippet.code);
+      if (snippet.language !== language) setLanguage(snippet.language);
+      visualize(snippet.code, snippet.language);
+      toast({
+        title: "Loaded from history",
+        description: `“${snippet.title}” (${snippet.language}) is visualising again.`,
+      });
+    },
+    [language, visualize, toast],
+  );
+
+  const removeRecentSnippetById = useCallback((id: string) => {
+    setRecentSnips((list) => {
+      const next = removeRecentSnippet(list, id);
+      persistRecentSnippets(next);
+      return next;
+    });
+  }, []);
+
+  const clearRecentSnippets = useCallback(() => {
+    setRecentSnips([]);
+    persistRecentSnippets([]);
+  }, []);
+
   const autoDetectLanguage = () => {
     if (!code.trim()) {
       toast({
@@ -1585,12 +1637,20 @@ export default function Home() {
       { group: "Share & export", label: "Download flowchart as SVG", icon: <Download className="h-4 w-4" />, action: () => window.dispatchEvent(new CustomEvent("cv-export-flowchart", { detail: "svg" })), disabled: noSteps },
       // editor
       { group: "Editor", label: "Clear the editor", icon: <Eraser className="h-4 w-4" />, action: clearEditor },
+      {
+        group: "Editor",
+        label: "Browse recently visualised snippets",
+        icon: <History className="h-4 w-4" />,
+        action: () => window.dispatchEvent(new CustomEvent("cv-open-recents")),
+        disabled: recentSnips.length === 0,
+      },
       { group: "Editor", label: "Show keyboard shortcuts", icon: <Keyboard className="h-4 w-4" />, shortcut: "?", action: () => setShortcutsOpen(true) },
       ...(isSql ? [{ group: "Editor", label: "Open schema designer", icon: <Table2 className="h-4 w-4" />, action: () => setSchemaOpen(true) }] : []),
     ];
   }, [
     steps.length, playing, predictMode, requestNext, stop, focusMode, narrate, sfxOn, loop,
     isSql, language, langSamples, loadSample, runVisualize, copyShareLink, exportReport, clearEditor, setTheme,
+    recentSnips.length,
   ]);
 
   // auto-scroll console output
@@ -1683,6 +1743,12 @@ export default function Home() {
                   Your code
                 </CardTitle>
                 <div className="ml-auto flex items-center gap-0.5">
+                  <RecentSnippets
+                    entries={recentSnips}
+                    onLoad={loadRecentSnippet}
+                    onRemove={removeRecentSnippetById}
+                    onClear={clearRecentSnippets}
+                  />
                   <Button
                     variant="ghost"
                     size="icon"
