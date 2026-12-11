@@ -106,6 +106,25 @@ const normOut = (s: string) =>
     .join("\n")
     .replace(/\n+$/, "");
 
+/** An AI trace is usable only when it has both nodes and execution steps and
+ *  no error object — anything else means the simulation attempt failed. When
+ *  the real run produced output but the trace carries no output strings at
+ *  all, the AI skipped the console entirely — also treated as unusable so it
+ *  gets retried. */
+function traceUsable(t: unknown, realStdout: string): boolean {
+  const tr = t as { nodes?: unknown; steps?: unknown; error?: unknown } | null;
+  if (!tr || typeof tr !== "object" || tr.error) return false;
+  if (!Array.isArray(tr.nodes) || tr.nodes.length === 0) return false;
+  if (!Array.isArray(tr.steps) || tr.steps.length === 0) return false;
+  if (realStdout.trim().length > 0) {
+    const hasAnyOutput = (tr.steps as AiStepLite[]).some(
+      (s) => typeof s.output === "string" && s.output.length > 0,
+    );
+    if (!hasAnyOutput) return false;
+  }
+  return true;
+}
+
 interface AiStepLite {
   output?: string;
 }
@@ -163,8 +182,30 @@ function detectRuntimes(): Promise<Runtimes> {
 const PY_LIMITS = "-v 2097152 -t 10 -f 51200";
 const NATIVE_RUN_LIMITS = "-v 2097152 -t 8 -f 51200";
 
+// The preview gateway in front of this server gives up after roughly 60 s and
+// answers with an HTML error page; a browser that then calls res.json() gets
+// the cryptic "Unexpected token '<' … is not valid JSON" instead of a real
+// result. The AI trace therefore shares one dynamic budget measured from the
+// START of the request (compile + run time already spent is subtracted), so
+// the whole hybrid (cpp/java/go) response always lands well inside the
+// gateway's window at ~52 s worst case.
+const AI_TOTAL_BUDGET_MS = 52_000;
+const AI_ATTEMPT_CAP_MS = 50_000;
+
+/** Reject if the promise has not settled within `ms`. The underlying request
+ *  is abandoned rather than aborted (the SDK exposes no signal), which is
+ *  fine — its result is simply no longer used. */
+function raceTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
 export async function POST(req: NextRequest) {
   let tmp: string | null = null;
+  const reqStart = Date.now();
   try {
     const body = (await req.json()) as { code?: string; language?: string };
     const lang = body?.language ?? "";
@@ -270,7 +311,7 @@ export async function POST(req: NextRequest) {
         });
       }
       const run = await sandbox(tmp, "./main", 12_000, NATIVE_RUN_LIMITS);
-      return finishHybrid({ lang, code, runtimes, run, tmp });
+      return finishHybrid({ lang, code, runtimes, run, tmp, reqStart });
     }
 
     // ----------------------------------------------------- java: hybrid ---
@@ -302,7 +343,7 @@ export async function POST(req: NextRequest) {
           stderr: run.stderr,
         });
       }
-      return finishHybrid({ lang, code, runtimes, run, tmp });
+      return finishHybrid({ lang, code, runtimes, run, tmp, reqStart });
     }
 
     // ------------------------------------------------------ go: hybrid ---
@@ -351,7 +392,7 @@ export async function POST(req: NextRequest) {
         });
       }
       const run = await sandbox(tmp, "./main", 12_000, "-t 10 -f 51200");
-      return finishHybrid({ lang, code, runtimes, run, tmp });
+      return finishHybrid({ lang, code, runtimes, run, tmp, reqStart });
     }
 
     // ------------------------------------------------ ruby: unavailable ---
@@ -381,12 +422,14 @@ async function finishHybrid({
   runtimes,
   run,
   tmp,
+  reqStart,
 }: {
   lang: string;
   code: string;
   runtimes: Runtimes;
   run: RunResult;
   tmp: string;
+  reqStart: number;
 }) {
   const runtimeLabel =
     lang === "cpp"
@@ -404,16 +447,40 @@ async function finishHybrid({
     timedOut: run.timedOut,
   };
 
+  // build the AI step trace, grounded in the verified stdout. The AI can
+  // fail transiently (malformed JSON, empty response, a flowchart with no
+  // steps) even though the program compiled & ran fine — retry once before
+  // surfacing an error so the learner rarely has to press Visualize again.
+  // The attempts share one budget measured from the start of the REQUEST
+  // (see AI_TOTAL_BUDGET_MS) so a slow model can never push the response
+  // past the gateway's timeout, no matter how long compile + run took.
   let trace: unknown;
-  try {
-    trace = (await analyzeTraceAi(code, lang)).trace;
-  } catch (e) {
-    // real run succeeded but AI inference failed — still return the real output
-    const message = e instanceof Error ? e.message : "AI trace failed";
+  let aiFailure = "AI trace failed";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const attemptMs = Math.min(AI_ATTEMPT_CAP_MS, AI_TOTAL_BUDGET_MS - (Date.now() - reqStart));
+    if (attemptMs < 8_000) break; // no time for another meaningful attempt
+    try {
+      // hand the AI the verified stdout so its inferred console lines match
+      // the real run instead of drifting
+      const attemptRes = await raceTimeout(analyzeTraceAi(code, lang, run.stdout), attemptMs, "AI trace");
+      trace = attemptRes.trace;
+      if (traceUsable(trace, run.stdout)) {
+        aiFailure = null;
+        break;
+      }
+      aiFailure = "the AI returned an incomplete trace";
+    } catch (e) {
+      aiFailure = e instanceof Error ? e.message : "AI trace failed";
+      trace = undefined;
+    }
+  }
+  if (!traceUsable(trace, run.stdout)) {
+    // real run succeeded but the AI trace could not be built — still return
+    // the real output
     return NextResponse.json({
       ...base,
       trace: null,
-      aiError: message,
+      aiError: aiFailure,
       limitations: [
         "The program genuinely compiled and ran in a sandbox; its console output and exit code are real.",
         "The AI failed to build a step-by-step trace for this program, so only the real output is available.",
@@ -426,7 +493,28 @@ async function finishHybrid({
     .map((s) => s.output)
     .filter((o): o is string => typeof o === "string" && o.length > 0)
     .join("\n");
-  const diverged = normOut(aiOut) !== normOut(run.stdout);
+  // divergence check: compare AI-inferred console output with the real stdout.
+  // Faithful traces split real output lines differently depending on print
+  // style — endl-style prints produce one inferred output per real line,
+  // while cout WITHOUT endl accumulates (partial text per printing step, or
+  // one fragment per cout call). Comparing whitespace-collapsed TOKEN
+  // sequences is robust to all of those line-splitting variants while still
+  // catching wrong values, missing lines and invented output.
+  const tokens = (s: string) => s.split(/\s+/).filter((t) => t.length > 0);
+  const realTokStr = tokens(run.stdout).join(" ");
+  const aiTokens = tokens(aiOut);
+  const realTokens = tokens(run.stdout);
+  // a single inferred output that reproduces the entire real stdout (the
+  // accumulated final line of an accumulating cout loop) also counts as a
+  // faithful trace — the AI sometimes emits both the partial fragments and
+  // the complete line, which would double-count tokens across steps
+  const wholeLineMatch = ((trace as { steps?: AiStepLite[] })?.steps ?? []).some(
+    (s) => s.output && tokens(s.output).join(" ") === realTokStr,
+  );
+  const diverged =
+    !wholeLineMatch &&
+    (aiTokens.length !== realTokens.length ||
+      aiTokens.some((t, i) => t !== realTokens[i]));
 
   return NextResponse.json({
     ...base,

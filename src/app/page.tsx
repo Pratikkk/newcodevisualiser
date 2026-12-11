@@ -319,6 +319,50 @@ type RunStats = {
   at: number;
 };
 
+/** Reply shape shared by /api/execute and /api/analyze. Loose on purpose —
+ *  the two endpoints return several mutually exclusive variants. */
+interface SandboxReply {
+  mode?: string;
+  stage?: string;
+  error?: unknown;
+  runtime?: string;
+  limitations?: string[];
+  diverged?: boolean;
+  stdout?: string;
+  timedOut?: boolean;
+  truncated?: boolean;
+  trace?: unknown;
+  aiError?: string;
+}
+
+/** POST JSON and parse the reply defensively. When a sandbox request outlives
+ *  the preview gateway's ~60 s window, the gateway answers with an HTML error
+ *  page — a naive res.json() then throws the cryptic "Unexpected token '<' …
+ *  is not valid JSON". Parsing the text ourselves lets us surface a clear,
+ *  actionable message instead. */
+async function postSandboxJson(
+  url: string,
+  payload: { code: string; language: string },
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; data: SandboxReply }> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  const text = await res.text();
+  let data: SandboxReply;
+  try {
+    data = JSON.parse(text) as SandboxReply;
+  } catch {
+    throw new Error(
+      "The request did not finish in time — the server returned an error page instead of a result. Press Retry to run it again; the first run of a program is the slowest because the step trace must be built from scratch.",
+    );
+  }
+  return { ok: res.ok, data };
+}
+
 export default function Home() {
   const [language, setLanguage] = useState<string>("javascript");
   // start with the user's own code (empty editor); examples are one click away
@@ -523,27 +567,18 @@ export default function Home() {
    * the same endpoint doubles as the Python fallback if Pyodide cannot load. */
   const runServerSandbox = useCallback(
     async (src: string, lang: string, signal?: AbortSignal) => {
-      const res = await fetch("/api/execute", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: src, language: lang }),
-        signal,
-      });
-      const data = await res.json();
+      const { ok, data } = await postSandboxJson("/api/execute", { code: src, language: lang }, signal);
       if (data.mode === "unavailable") {
         // AI fallback — the UI clearly labels this as a simulation
-        const aiRes = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: src, language: lang }),
-          signal,
-        });
-        const aiData = await aiRes.json();
-        if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
-        setResult(aiTraceToResult(aiData.trace));
+        const aiRes = await postSandboxJson("/api/analyze", { code: src, language: lang }, signal);
+        if (!aiRes.ok) {
+          throw new Error(typeof aiRes.data.error === "string" ? aiRes.data.error : "Analysis failed");
+        }
+        setResult(aiTraceToResult(aiRes.data.trace));
         setExecInfo({ mode: "simulated", language: lang, limitations: data.limitations });
-      } else if (data.stage === "compile" && data.error) {
+      } else if (data.stage === "compile" && data.error && typeof data.error === "object") {
         // the real compiler rejected the program — show its exact message
+        const compileErr = data.error as { message?: string; line?: number };
         setExecInfo({
           mode: "real",
           language: lang,
@@ -552,9 +587,11 @@ export default function Home() {
             `The real ${lang === "cpp" ? "g++" : lang === "go" ? "Go" : "OpenJDK"} compiler rejected this program — the error below is the compiler's own message, not a guess.`,
           ],
         });
-        setResult({ parseError: { message: data.error.message, line: data.error.line ?? 0 } });
+        setResult({ parseError: { message: compileErr.message ?? "Compile error", line: compileErr.line ?? 0 } });
       } else {
-        if (!res.ok) throw new Error(data.error || "Execution failed");
+        if (!ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "Execution failed");
+        }
         setExecInfo({
           mode: data.mode === "hybrid" ? "hybrid" : "real",
           language: lang,
@@ -569,15 +606,21 @@ export default function Home() {
           setResult(aiTraceToResult(data.trace));
         } else {
           // the real run succeeded but the AI step trace failed (outage, auth,
-          // rate limit) — the raw SDK error is useless to a learner, so explain
-          // what actually happened and what a retry will do
+          // rate limit, or cut off by the time budget) — the raw SDK error is
+          // useless to a learner, so explain what actually happened and what
+          // a retry will do
           const raw = String(data.aiError || "");
+          const ranOk = String(data.runtime || "").includes("(compiled + ran)");
           throw new Error(
             /401|403|token|auth/i.test(raw)
               ? "The program compiled and ran successfully, but the AI step-trace service is temporarily unavailable, so the flowchart could not be built. Press Retry in a moment, or switch to JavaScript / Python / Ruby (they trace without AI) while it recovers."
-              : /network|fetch|timeout/i.test(raw)
-                ? "The AI step-trace service could not be reached. Press Retry to try building the flowchart again."
-                : data.aiError || "The runtime executed the program, but no step trace was produced",
+              : /timeout/i.test(raw) && ranOk
+                ? "Your program compiled and ran successfully — its real output is in the Output tab. Building the step trace took longer than the server's time budget, so it was cut off to keep the request from failing outright. Press Retry to try again."
+                : /network|fetch|timeout/i.test(raw)
+                  ? "The AI step-trace service could not be reached. Press Retry to try building the flowchart again."
+                  : ranOk
+                    ? `Your program compiled and ran successfully — its real output is in the Output tab. Only the AI step-trace failed (${raw}). Press Retry to try building the flowchart again.`
+                    : data.aiError || "The runtime executed the program, but no step trace was produced",
           );
         }
       }
@@ -605,6 +648,10 @@ export default function Home() {
     setPausedByBreakpoint(false);
     setSqlRun(null);
     setExecInfo(null);
+    // drop the previous program's result immediately — keeping it would show
+    // the old flowchart/output/error underneath the new code while this run
+    // is still executing, which reads as "my code produced this old result"
+    setResult(null);
     try {
       if (lang === "javascript") {
         setResult(compileAndTrace(src));
@@ -656,15 +703,11 @@ export default function Home() {
             console.warn("Ruby WASM unavailable:", e.message);
             // no runtime anywhere (WASM blocked, server has no Ruby either):
             // AI simulation, clearly labeled as such
-            const aiRes = await fetch("/api/analyze", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ code: src, language: lang }),
-              signal,
-            });
-            const aiData = await aiRes.json();
-            if (!aiRes.ok) throw new Error(aiData.error || "Analysis failed");
-            setResult(aiTraceToResult(aiData.trace));
+            const aiRes = await postSandboxJson("/api/analyze", { code: src, language: lang }, signal);
+            if (!aiRes.ok) {
+              throw new Error(typeof aiRes.data.error === "string" ? aiRes.data.error : "Analysis failed");
+            }
+            setResult(aiTraceToResult(aiRes.data.trace));
             setExecInfo({
               mode: "simulated",
               language: lang,
@@ -2040,7 +2083,7 @@ export default function Home() {
                   </span>
                 </div>
                 )}
-                <div className="flex shrink-0 flex-wrap items-center gap-1 border-l border-zinc-200 dark:border-zinc-800 pl-3">
+                <div className="flex min-w-0 shrink flex-wrap items-center gap-1 border-l border-zinc-200 dark:border-zinc-800 pl-3">
                   {!focusMode && (
                     <Button
                       variant="ghost"
@@ -2367,7 +2410,7 @@ export default function Home() {
                       (language === "python"
                         ? "Running your Python on CPython (WebAssembly)…"
                         : language === "cpp" || language === "java" || language === "go"
-                          ? `Compiling & running your ${langLabel(language)} in the sandbox…`
+                          ? `Compiling & running your ${langLabel(language)} in the sandbox… the AI step-trace can take up to a minute, please keep this tab open.`
                           : `Analyzing your ${langLabel(language)}…`)}
                   </p>
                   <div className="w-full max-w-sm space-y-2.5" aria-hidden="true">

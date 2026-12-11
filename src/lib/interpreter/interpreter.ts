@@ -72,8 +72,8 @@ export type FnValue = {
   /** Stmt[] = block body; Expr = arrow implicit-return body */
   body: Stmt[] | Expr;
   closure: Env;
-  /** flowchart nodes for FuncDecl-backed functions */
-  fnMeta?: { fnStart?: string; fnEnd?: string };
+  /** flowchart nodes for FuncDecl-backed functions and arrow/fn-expr closures */
+  fnMeta?: { fnStart?: string; fnEnd?: string; fnBodyNode?: string };
 };
 
 type NativeFn = { __native: true; name: string; fn: (args: unknown[]) => unknown };
@@ -1637,22 +1637,26 @@ class Interpreter {
       }
 
       case "ArrowFn": {
+        const am = this.meta.get(e);
         return {
           __fn: true,
-          name: e.name ?? "arrow",
+          name: am?.fnName ?? e.name ?? "arrow",
           params: e.params,
           body: e.body,
           closure: env,
+          fnMeta: am ? { fnStart: am.fnStart, fnEnd: am.fnEnd, fnBodyNode: am.fnBodyNode } : undefined,
         } as FnValue;
       }
 
       case "FnExpr": {
+        const fm2 = this.meta.get(e);
         return {
           __fn: true,
-          name: e.name ?? "anonymous",
+          name: fm2?.fnName ?? e.name ?? "anonymous",
           params: e.params,
           body: e.body,
           closure: env,
+          fnMeta: fm2 ? { fnStart: fm2.fnStart, fnEnd: fm2.fnEnd, fnBodyNode: fm2.fnBodyNode } : undefined,
         } as FnValue;
       }
 
@@ -2780,6 +2784,9 @@ class Interpreter {
         if (isStmtBody) {
           this.execSeq(body as Stmt[], local);
         } else {
+          if (fnMeta?.fnBodyNode) {
+            this.tracer.push(fnMeta.fnBodyNode, `evaluate ${exprSrc(body as Expr)}`, line);
+          }
           result = this.evalExpr(body as Expr, local);
         }
       } catch (err) {

@@ -54,12 +54,15 @@ export interface StmtMeta {
   fnStart?: string;
   fnEnd?: string;
   fnName?: string;
+  /** process node for implicit-return arrow bodies (expression body) */
+  fnBodyNode?: string;
   isLog?: boolean;
   isCall?: boolean;
   callName?: string;
 }
 
-export type FlowMeta = Map<Stmt, StmtMeta>;
+/** Keyed by Stmt for declared functions/statements and by Expr for arrow/fn-expr closures. */
+export type FlowMeta = Map<Stmt | Expr, StmtMeta>;
 
 export const ROW_H = 104;
 export const COL_W = 250;
@@ -81,13 +84,27 @@ interface LoopCtx {
   updateId?: string;
 }
 
+interface QueuedFn {
+  name: string;
+  params: string[];
+  body: Stmt[] | Expr;
+  line: number;
+  section: string;
+  /** ArrowFn / FnExpr source node — meta is registered on it so the interpreter can route steps */
+  fnExpr?: Expr;
+  /** FuncDecl source node — fnStart/fnEnd are attached to its existing meta entry */
+  decl?: Extract<Stmt, { kind: "FuncDecl" }>;
+}
+
 class Builder {
   nodes = new Map<string, FlowNode>();
   edges: FlowEdge[] = [];
   meta: FlowMeta = new Map();
   private idCounter = 0;
   private edgeCounter = 0;
-  private fnQueue: { stmt: Extract<Stmt, { kind: "FuncDecl" }>; section: string }[] = [];
+  private fnQueue: QueuedFn[] = [];
+  private queuedFns = new Set<Expr>();
+  private usedSections = new Set<string>;
 
   private nextId(): string {
     return `n${++this.idCounter}`;
@@ -112,6 +129,151 @@ class Builder {
       expr.callee.obj.name === "console" &&
       expr.callee.prop === "log"
     );
+  }
+
+  private uniqueSection(name: string): string {
+    let section = `fn:${name}`;
+    let n = 2;
+    while (this.usedSections.has(section)) section = `fn:${name} ${n++}`;
+    this.usedSections.add(section);
+    return section;
+  }
+
+  /** Register an arrow/function-expression closure so it gets its own flowchart section. */
+  private queueClosure(e: Extract<Expr, { kind: "ArrowFn" }> | Extract<Expr, { kind: "FnExpr" }>, name: string): void {
+    if (this.queuedFns.has(e)) return;
+    this.queuedFns.add(e);
+    const section = this.uniqueSection(name);
+    this.fnQueue.push({ name, params: e.params, body: e.body, line: e.line, section, fnExpr: e });
+  }
+
+  /**
+   * Scan an expression for arrow functions / function expressions so closures
+   * (IIFEs, callbacks, assigned arrows, returned closures) get flowchart
+   * sections of their own. `hint` names a directly-found arrow (e.g. the
+   * variable it is assigned to, or "<callee> callback" for arguments).
+   */
+  scanExpr(e: Expr | undefined, hint?: string): void {
+    if (!e) return;
+    switch (e.kind) {
+      case "ArrowFn":
+      case "FnExpr":
+        this.queueClosure(e, e.name ?? hint ?? "(anonymous)");
+        return;
+      case "Call": {
+        if (e.callee.kind === "ArrowFn" || e.callee.kind === "FnExpr") {
+          // immediately-invoked closure: the whole expression is its own program body
+          this.queueClosure(e.callee, "(IIFE)");
+        } else {
+          this.scanExpr(e.callee, hint);
+        }
+        const callName = this.callInfo(e).callName;
+        const argHint = callName ? `${callName} callback` : hint;
+        for (const a of e.args) this.scanExpr(a, argHint);
+        return;
+      }
+      case "New": {
+        if (e.callee.kind === "ArrowFn" || e.callee.kind === "FnExpr") this.queueClosure(e.callee, "(anonymous)");
+        else this.scanExpr(e.callee, hint);
+        const ctorName = this.callInfo({ kind: "Call", callee: e.callee, args: e.args, line: e.line }).callName;
+        const ctorHint = ctorName ? `${ctorName} callback` : hint;
+        for (const a of e.args) this.scanExpr(a, ctorHint);
+        return;
+      }
+      case "Unary":
+        this.scanExpr(e.arg, hint);
+        return;
+      case "Binary":
+        this.scanExpr(e.left, hint);
+        this.scanExpr(e.right, hint);
+        return;
+      case "Logical":
+        this.scanExpr(e.left, hint);
+        this.scanExpr(e.right, hint);
+        return;
+      case "Assign": {
+        const targetName = e.target.kind === "Ident" ? e.target.name : undefined;
+        this.scanExpr(e.target, hint);
+        this.scanExpr(e.value, targetName ?? hint);
+        return;
+      }
+      case "Ternary":
+        this.scanExpr(e.test, hint);
+        this.scanExpr(e.cons, hint);
+        this.scanExpr(e.alt, hint);
+        return;
+      case "Member":
+        this.scanExpr(e.obj, hint);
+        if (e.computed) this.scanExpr(e.index, hint);
+        return;
+      case "ArrayLit":
+        for (const it of e.items) this.scanExpr(it, hint);
+        return;
+      case "ObjectLit":
+        for (const p of e.props) {
+          if (p.computed) this.scanExpr(p.computed, hint);
+          this.scanExpr(p.value, hint);
+        }
+        return;
+      case "Spread":
+        this.scanExpr(e.arg, hint);
+        return;
+      case "Update":
+        this.scanExpr(e.target, hint);
+        return;
+      case "Template":
+        for (const part of e.parts) {
+          if (typeof part !== "string") this.scanExpr(part, hint);
+        }
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** Scan all expressions of a statement for closures (called once per built statement). */
+  scanStmt(stmt: Stmt): void {
+    switch (stmt.kind) {
+      case "VarDecl":
+        for (const d of stmt.decls) {
+          const direct = d.init?.kind === "ArrowFn" || d.init?.kind === "FnExpr";
+          this.scanExpr(d.init, direct ? d.name : d.pattern ? undefined : d.name);
+        }
+        return;
+      case "ExprStmt":
+        this.scanExpr(stmt.expr);
+        return;
+      case "If":
+        this.scanExpr(stmt.test);
+        return;
+      case "While":
+      case "DoWhile":
+        this.scanExpr(stmt.test);
+        return;
+      case "For":
+        if (stmt.init) this.scanStmt(stmt.init);
+        this.scanExpr(stmt.test);
+        this.scanExpr(stmt.update);
+        return;
+      case "ForOf":
+        this.scanExpr(stmt.iterable);
+        return;
+      case "ForIn":
+        this.scanExpr(stmt.object);
+        return;
+      case "Switch":
+        this.scanExpr(stmt.discriminant);
+        for (const c of stmt.cases) this.scanExpr(c.test);
+        return;
+      case "Return":
+        this.scanExpr(stmt.value, "(closure)");
+        return;
+      case "Throw":
+        this.scanExpr(stmt.expr);
+        return;
+      default:
+        return;
+    }
   }
 
   callInfo(expr: Expr): { isCall: boolean; callName?: string } {
@@ -147,9 +309,14 @@ class Builder {
   }
 
   buildStmt(stmt: Stmt, ctx: Ctx, section: string, endTargets: { endId?: string }): { entry?: string; exits: Exit[]; nextRow: number } {
+    this.scanStmt(stmt);
     switch (stmt.kind) {
       case "VarDecl": {
-        const id = this.addNode("process", stmtSrc(stmt), stmt.line, ctx.col, ctx.row, section);
+        const arrowInit = stmt.decls.length === 1 && (stmt.decls[0].init?.kind === "ArrowFn" || stmt.decls[0].init?.kind === "FnExpr")
+          ? (stmt.decls[0].init as Extract<Expr, { kind: "ArrowFn" }> | Extract<Expr, { kind: "FnExpr" }>)
+          : undefined;
+        const label = arrowInit ? `define ${stmt.decls[0].name ?? "(anonymous)"}(${arrowInit.params.join(", ")})` : stmtSrc(stmt);
+        const id = this.addNode("process", label, stmt.line, ctx.col, ctx.row, section);
         this.meta.set(stmt, { entry: id });
         return { entry: id, exits: [{ id, kind: "main" }], nextRow: ctx.row + 1 };
       }
@@ -499,7 +666,7 @@ class Builder {
         const id = this.addNode("process", `define ${label}`, stmt.line, ctx.col, ctx.row, section);
         this.meta.set(stmt, { entry: id });
         for (const m of [stmt.ctor, ...stmt.methods].filter(Boolean) as Extract<Stmt, { kind: "FuncDecl" }>[]) {
-          this.fnQueue.push({ stmt: m, section: `fn:${stmt.name}.${m.name}` });
+          this.fnQueue.push({ name: `${stmt.name}.${m.name}`, params: m.params, body: m.body, line: m.line, section: this.uniqueSection(`${stmt.name}.${m.name}`), decl: m });
         }
         return { entry: id, exits: [{ id, kind: "main" }], nextRow: ctx.row + 1 };
       }
@@ -508,31 +675,49 @@ class Builder {
         const label = `${stmt.name}(${stmt.params.join(", ")})`;
         const id = this.addNode("process", `define ${label}`, stmt.line, ctx.col, ctx.row, section);
         this.meta.set(stmt, { entry: id, callName: stmt.name });
-        this.fnQueue.push({ stmt, section: `fn:${stmt.name}` });
+        this.fnQueue.push({ name: stmt.name, params: stmt.params, body: stmt.body, line: stmt.line, section: this.uniqueSection(stmt.name), decl: stmt });
         return { entry: id, exits: [{ id, kind: "main" }], nextRow: ctx.row + 1 };
       }
     }
   }
 
-  buildFunctionSection(fn: Extract<Stmt, { kind: "FuncDecl" }>): void {
-    const section = `fn:${fn.name}`;
+  buildFunctionSection(fn: QueuedFn): void {
+    const section = fn.section;
     const start = this.addNode("start", `call ${fn.name}(${fn.params.join(", ")})`, fn.line, 0, 0, section);
     const end = this.addNode("end", `return ${fn.name}`, fn.line, 0, 1, section);
-    const meta = this.meta.get(fn);
-    if (meta) {
-      meta.fnStart = start;
-      meta.fnEnd = end;
-      meta.fnName = fn.name;
+    if (fn.decl) {
+      const meta = this.meta.get(fn.decl);
+      if (meta) {
+        meta.fnStart = start;
+        meta.fnEnd = end;
+        meta.fnName = fn.name;
+      }
+    } else if (fn.fnExpr) {
+      this.meta.set(fn.fnExpr, { entry: start, fnStart: start, fnEnd: end, fnName: fn.name });
     }
 
-    const bodyRes = this.buildSeq(fn.body, { col: 0, row: 1, loops: [] }, section, { endId: end });
-    if (bodyRes.entry) this.addEdge(start, bodyRes.entry, "main");
-    for (const ex of bodyRes.exits) {
-      this.addEdge(ex.id, end, "main");
+    let nextRow = 1;
+    if (Array.isArray(fn.body)) {
+      const bodyRes = this.buildSeq(fn.body, { col: 0, row: 1, loops: [] }, section, { endId: end });
+      if (bodyRes.entry) this.addEdge(start, bodyRes.entry, "main");
+      for (const ex of bodyRes.exits) {
+        this.addEdge(ex.id, end, "main");
+      }
+      nextRow = Math.max(bodyRes.nextRow, 1);
+    } else {
+      // implicit-return arrow: a single process node for the expression
+      const bodyNode = this.addNode("process", exprSrc(fn.body), fn.line, 0, 1, section);
+      this.addEdge(start, bodyNode, "main");
+      this.addEdge(bodyNode, end, "main");
+      nextRow = 2;
+      if (fn.fnExpr) {
+        const m = this.meta.get(fn.fnExpr);
+        if (m) m.fnBodyNode = bodyNode;
+      }
     }
     // place the end node after the whole body
     const endNode = this.nodes.get(end);
-    if (endNode) endNode.row = Math.max(bodyRes.nextRow, 1);
+    if (endNode) endNode.row = Math.max(nextRow, 1);
   }
 
   build(program: Program): Flowchart {
@@ -551,7 +736,7 @@ class Builder {
     // build function sections queued during main build (and nested ones)
     while (this.fnQueue.length > 0) {
       const queued = this.fnQueue.shift()!;
-      this.buildFunctionSection(queued.stmt);
+      this.buildFunctionSection(queued);
     }
 
     // compute section geometry

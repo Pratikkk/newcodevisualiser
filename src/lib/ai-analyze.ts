@@ -47,6 +47,7 @@ STEPS RULES:
 - Include one step per statement execution, including each condition check of every loop iteration.
 - HARD LIMIT: max 60 steps. If the program needs more, stop at 60, and append one final step at the END node whose desc starts with "(trace truncated at 60 steps; program continues)".
 - Output the JSON compactly, with no extra whitespace.
+- CRITICAL JSON RULE: never put a raw double-quote character (") inside a JSON string value. If desc, label or output text needs to show code that contains quotes (cout << x << " ", print("hi")), replace those inner quotes with single quotes or drop them — write cout << x << ' ' and print('hi') instead. Break this rule and the whole response fails to parse.
 - If the code has a syntax error you cannot simulate, respond with: {"nodes":[],"edges":[],"steps":[],"error":{"message":"<brief error>","line":N}}`;
 
 /**
@@ -78,6 +79,7 @@ export const LANGUAGE_ADDENDA: Record<string, string> = {
   - "cout << a << " " << b << endl" is one step with one output string like "3 4".
   - fixed/setprecision(n) rounds decimals like C++ does; default cout prints at most 6 significant digits (e.g. 3.14159 -> "3.14159", 2.5 -> "2.5", 10.0 -> "10").
   - endl and "\\n" both produce a new line; never merge two cout statements into one output line.
+  - A cout WITHOUT endl or "\\n" does NOT end the line: its text stays on the current output line. Do not emit "output" on each such step — instead attach ONE output string containing the complete accumulated line (exact separators/spacing the real run produces) to the LAST step that printed on that line (or to the step that later ends the line). Example: for (int i=0;i<5;i++) cout << a[i] << " "; emits ONE output line "6 7 9 10 12 " attached to the loop's last printing step — NOT five separate lines "6", "7", "9", "10", "12".
 - Ignore #include/#define lines (no steps for them); the trace starts at main().
 - Integer division truncates toward zero (7 / 2 == 3); integer overflow is NOT simulated; uninitialized locals read as 0.`,
 };
@@ -86,8 +88,15 @@ export interface AiAnalyzeResult {
   trace: unknown;
 }
 
-/** Ask the AI to simulate a program and return a parsed trace JSON object. */
-export async function analyzeTraceAi(code: string, language: string): Promise<AiAnalyzeResult> {
+/** Ask the AI to simulate a program and return a parsed trace JSON object.
+ *  When `realStdout` is provided (hybrid mode: the program was really
+ *  compiled & run before this call), the AI is told the verified output up
+ *  front so its inferred console lines match reality instead of drifting. */
+export async function analyzeTraceAi(
+  code: string,
+  language: string,
+  realStdout?: string,
+): Promise<AiAnalyzeResult> {
   if (!AI_LANGUAGES[language]) {
     throw new Error("Unsupported language");
   }
@@ -95,6 +104,10 @@ export async function analyzeTraceAi(code: string, language: string): Promise<Ai
     `Language: ${AI_LANGUAGES[language]}`,
     "",
     LANGUAGE_ADDENDA[language] ? `Extra rules for this language:\n${LANGUAGE_ADDENDA[language]}` : "",
+    "",
+    realStdout
+      ? `VERIFIED OUTPUT — this program was actually compiled and run, and its real stdout is:\n${realStdout}\nYour trace's "output" strings must reproduce EXACTLY these lines (same values, same spacing, same line breaks) — never invent different values or different line splits.`
+      : "",
     "",
     "Produce the visualization trace JSON for this program. Simulate it exactly.",
     "",
@@ -150,7 +163,7 @@ function parseTraceJson(jsonText: string): unknown {
   for (let i = 0; i < jsonText.length - 1; i++) {
     if (jsonText[i] === "}" && (jsonText[i + 1] === "," || jsonText[i + 1] === "]")) marks.push(i);
   }
-  for (let m = marks.length - 1; m >= Math.max(0, marks.length - 5); m--) {
+  for (let m = marks.length - 1; m >= Math.max(0, marks.length - 12); m--) {
     const cut = jsonText.slice(0, marks[m] + 1).replace(/,\s*$/, "");
     const closed = closeJson(cut);
     if (closed) {

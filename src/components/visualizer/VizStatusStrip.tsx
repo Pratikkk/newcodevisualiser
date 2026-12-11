@@ -132,11 +132,17 @@ export function VizStatusStrip({
 
   // failure — parse / compile / analysis error: nothing was visualized
   if (result?.parseError) {
-    const what = isSql
-      ? "SQL engine rejected the script"
-      : language === "cpp" || language === "java" || language === "go"
-        ? "The real compiler rejected this program"
-        : "The parser could not read this code";
+    // a runtime label ending in "(compiled + ran)" proves the program itself
+    // was fine — the parseError then came from building the AI step trace,
+    // not from the compiler, so don't blame the compiler for it
+    const ranForReal = !!execInfo?.runtime?.includes("(compiled + ran)");
+    const what = ranForReal
+      ? "Your program compiled & ran successfully (its real output is in the Output tab), but the AI step-trace failed"
+      : isSql
+        ? "SQL engine rejected the script"
+        : language === "cpp" || language === "java" || language === "go"
+          ? "The real compiler rejected this program"
+          : "The parser could not read this code";
     return (
       <div className={`${SHELL} border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300`} role="alert" aria-live="assertive">
         <XCircle className="h-4 w-4 shrink-0" aria-hidden />
@@ -144,6 +150,7 @@ export function VizStatusStrip({
           <strong>Not visualized.</strong> {what}
           {result.parseError.line > 0 ? ` — line ${result.parseError.line}: ` : " — "}
           {result.parseError.message}
+          {ranForReal ? " Press Visualize to try building the trace again." : ""}
         </span>
       </div>
     );
