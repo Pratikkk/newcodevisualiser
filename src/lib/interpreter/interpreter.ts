@@ -468,16 +468,16 @@ export function formatValue(v: unknown, depth = 0): string {
     if (rec.__error) return `Error(${formatValue(rec.message)})`;
     if (isSetVal(v)) {
       const all = (v as SetVal).__set;
-      const items = all.slice(0, 6).map((x) => formatValue(x, depth + 1));
-      if (all.length > 6) items.push(`...(${all.length - 6} more)`);
+      const items = all.slice(0, 8).map((x) => formatValue(x, depth + 1));
+      if (all.length > 8) items.push(`...(${all.length - 8} more)`);
       return depth > 1 ? "Set{...}" : `Set{ ${items.join(", ")} }`;
     }
     if (isMapVal(v)) {
       const all = (v as MapVal).__map;
       const items = all
-        .slice(0, 4)
+        .slice(0, 6)
         .map(([k, val]) => `${formatValue(k, depth + 1)} → ${formatValue(val, depth + 1)}`);
-      if (all.length > 4) items.push(`...(${all.length - 4} more)`);
+      if (all.length > 6) items.push(`...(${all.length - 6} more)`);
       return depth > 1 ? "Map{...}" : `Map{ ${items.join(", ")} }`;
     }
     if (depth > 1) return "{...}";

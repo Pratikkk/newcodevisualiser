@@ -42,6 +42,7 @@ import { BugHuntPanel } from "@/components/visualizer/BugHuntPanel";
 import { SqlTablesView } from "@/components/visualizer/SqlTablesView";
 import { ComplexityPanel } from "@/components/visualizer/ComplexityPanel";
 import { TimelineScrubber } from "@/components/visualizer/TimelineScrubber";
+import { StepCompareDialog } from "@/components/visualizer/StepCompareDialog";
 import { ChartsPanel } from "@/components/visualizer/ChartsPanel";
 import { SchemaDesigner } from "@/components/visualizer/SchemaDesigner";
 import { SqlOutputPanel } from "@/components/visualizer/SqlOutputPanel";
@@ -134,6 +135,8 @@ import {
   CircleCheck,
   FlaskConical,
   Bot,
+  Bookmark,
+  ArrowLeftRight,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import {
@@ -197,6 +200,9 @@ const SHORTCUTS = [
   { keys: "N", label: "Toggle voice narration" },
   { keys: "S", label: "Toggle sound effects" },
   { keys: "F", label: "Toggle focus mode" },
+  { keys: "M", label: "Bookmark / unbookmark current step" },
+  { keys: "H", label: "Toggle execution heatmap" },
+  { keys: "C", label: "Compare two steps (variable diff)" },
   { keys: "- / +", label: "Slower / faster playback" },
   { keys: "Ctrl/⌘ + Enter", label: "Visualize code" },
   { keys: "?", label: "Show this help" },
@@ -348,6 +354,11 @@ export default function Home() {
   const [focusMode, setFocusMode] = useState(false);
   const [wrapOutput, setWrapOutput] = useState(true);
   const [restored, setRestored] = useState(false);
+  // execution heatmap: per-line execution frequency, drawn in the editor gutter
+  const [showHeat, setShowHeat] = useState(false);
+  // step bookmarks: user-pinned steps (amber markers on the timeline)
+  const [bookmarks, setBookmarks] = useState<Set<number>>(new Set());
+  const [compareOpen, setCompareOpen] = useState(false);
 
   // ------------------------- collapsible panes -------------------------
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -579,6 +590,7 @@ export default function Home() {
     setPendingQ(null);
     setPredScore({ correct: 0, wrong: 0, streak: 0, best: 0 });
     setBreakpoints(new Set());
+    setBookmarks(new Set());
     setPausedByBreakpoint(false);
     setSqlRun(null);
     setExecInfo(null);
@@ -995,6 +1007,58 @@ export default function Home() {
     setStepIdx((i) => Math.min(i + 1, steps.length - 1));
   };
 
+  // execution heatmap: how many trace steps executed each line (derived once per
+  // trace — O(n) over steps, never recomputed during playback)
+  const lineHeat = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const s of steps) {
+      if (s.line > 0) m.set(s.line, (m.get(s.line) ?? 0) + 1);
+    }
+    return m;
+  }, [steps]);
+  const hottestLine = useMemo(() => {
+    let best: { line: number; count: number } | null = null;
+    for (const [line, count] of lineHeat) {
+      if (!best || count > best.count) best = { line, count };
+    }
+    return best;
+  }, [lineHeat]);
+
+  // step bookmarks: pin the current step, or hop between pins
+  const toggleBookmark = useCallback(() => {
+    if (steps.length === 0) return;
+    const idx = Math.min(stepIdx, steps.length - 1);
+    setBookmarks((prev) => {
+      const n = new Set(prev);
+      if (n.has(idx)) {
+        n.delete(idx);
+        toast({ title: `Bookmark removed from step ${idx + 1}` });
+      } else {
+        n.add(idx);
+        toast({ title: `Step ${idx + 1} bookmarked`, description: steps[idx]?.desc ?? undefined });
+      }
+      return n;
+    });
+  }, [steps, stepIdx, toast]);
+
+  const jumpBookmark = useCallback(
+    (dir: 1 | -1) => {
+      if (bookmarks.size === 0) return;
+      const sorted = [...bookmarks].sort((x, y) => x - y);
+      const cur = Math.min(stepIdx, steps.length - 1);
+      let target: number;
+      if (dir === 1) {
+        target = sorted.find((i) => i > cur) ?? sorted[0]; // wrap to first
+      } else {
+        const before = sorted.filter((i) => i < cur);
+        target = before.length > 0 ? before[before.length - 1] : sorted[sorted.length - 1]; // wrap to last
+      }
+      stop();
+      setStepIdx(target);
+    },
+    [bookmarks, stepIdx, steps.length, stop],
+  );
+
   // keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1055,6 +1119,15 @@ export default function Home() {
       } else if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         setFocusMode((v) => !v);
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        toggleBookmark();
+      } else if (e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        setShowHeat((v) => !v);
+      } else if (e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        if (steps.length > 1) setCompareOpen(true);
       } else if (e.key === "-" || e.key === "_") {
         // step down one playback speed (slower)
         e.preventDefault();
@@ -1073,7 +1146,7 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [requestNext, requestPrev, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx, narrate]);
+  }, [requestNext, requestPrev, predictMode, stop, jumpOutput, toggleBreakpoint, steps, stepIdx, narrate, toggleBookmark, setCompareOpen]);
 
   const activeNodeId = useMemo(() => {
     if (!currentStep || !flow) return null;
@@ -1708,6 +1781,7 @@ export default function Home() {
                   }
                   activeLine={activeLine}
                   errorLine={parseErrorLine}
+                  heat={showHeat ? lineHeat : undefined}
                   breakpoints={breakpoints}
                   onToggleBreakpoint={toggleBreakpoint}
                   onVisualize={runVisualize}
@@ -2350,12 +2424,28 @@ export default function Home() {
                         {filteredStepIdxs.length} of {steps.length} steps match
                       </span>
                     )}
+                    {showHeat && hottestLine && steps.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stop();
+                          setStepIdx(0);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/60"
+                        title="The line that executed the most steps — click to restart playback with the heatmap visible"
+                      >
+                        <Flame className="h-3 w-3" aria-hidden />
+                        hottest: line {hottestLine.line} ({hottestLine.count} steps)
+                      </button>
+                    )}
                   </div>
 
                   {/* controls — grouped surface on mobile, plain on desktop */}
                   <div className="relative -mx-1 rounded-xl bg-white/95 px-1 py-1.5 shadow-sm ring-1 ring-zinc-200/80 backdrop-blur dark:bg-zinc-900/95 dark:ring-zinc-800/80 xl:m-0 xl:bg-transparent xl:p-0 xl:shadow-none xl:ring-0 xl:backdrop-blur-none">
                   <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex items-center gap-1">
+                    {/* transport buttons — wrap to a second row on narrow screens
+                        now that bookmarks join the group */}
+                    <div className="flex max-w-full flex-wrap items-center gap-1">
                       <Button
                         variant="outline"
                         size="icon"
@@ -2420,6 +2510,44 @@ export default function Home() {
                       >
                         <ChevronsRight className="h-4 w-4" />
                       </Button>
+                      {/* bookmark current step + hop between bookmarks */}
+                      <Button
+                        variant={bookmarks.has(Math.min(stepIdx, steps.length - 1)) ? "default" : "outline"}
+                        size="icon"
+                        className={`h-11 w-11 ${bookmarks.has(Math.min(stepIdx, steps.length - 1)) ? "bg-amber-600 text-white hover:bg-amber-700" : ""}`}
+                        onClick={toggleBookmark}
+                        disabled={steps.length === 0}
+                        aria-label={bookmarks.has(Math.min(stepIdx, steps.length - 1)) ? "Remove bookmark from current step" : "Bookmark current step"}
+                        title="Bookmark current step (M) — pins are shown on the timeline"
+                      >
+                        <Bookmark
+                          className={`h-4 w-4 ${bookmarks.has(Math.min(stepIdx, steps.length - 1)) ? "fill-current" : ""}`}
+                        />
+                      </Button>
+                      {bookmarks.size > 0 && (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="h-11 w-11"
+                            onClick={() => jumpBookmark(-1)}
+                            aria-label="Jump to previous bookmark"
+                            title="Previous bookmark"
+                          >
+                            <ChevronLeft className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className="h-11 w-11"
+                            onClick={() => jumpBookmark(1)}
+                            aria-label="Jump to next bookmark"
+                            title="Next bookmark"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </Button>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex min-w-[180px] flex-1 flex-col gap-1">
@@ -2428,6 +2556,7 @@ export default function Home() {
                           steps={steps}
                           stepIdx={Math.min(stepIdx, steps.length - 1)}
                           breakpoints={breakpoints}
+                          bookmarks={bookmarks}
                           nodeKind={flow ? nodeKindLookup : undefined}
                           onJump={(i) => {
                             stop();
@@ -2495,6 +2624,32 @@ export default function Home() {
                       title="Loop playback (L) — restart from step 1 when the end is reached"
                     >
                       <Repeat className="h-4 w-4" />
+                    </Button>
+
+                    {/* execution heatmap toggle — shades hot lines in the editor */}
+                    <Button
+                      variant={showHeat ? "default" : "outline"}
+                      size="icon"
+                      onClick={() => setShowHeat((v) => !v)}
+                      className={`h-11 w-11 ${showHeat ? "bg-emerald-600 text-white hover:bg-emerald-700" : ""}`}
+                      aria-pressed={showHeat}
+                      aria-label="Toggle execution heatmap"
+                      title="Execution heatmap (H) — shade lines by how often they ran"
+                    >
+                      <Flame className={`h-4 w-4 ${showHeat ? "" : "opacity-50"}`} />
+                    </Button>
+
+                    {/* compare two steps — time-travel variable diff */}
+                    <Button
+                      variant="outline"
+                      onClick={() => setCompareOpen(true)}
+                      className="h-11"
+                      disabled={steps.length < 2}
+                      aria-label="Compare two steps"
+                      title="Compare two steps (C) — see which variables changed between any two steps"
+                    >
+                      <ArrowLeftRight className="h-4 w-4" />
+                      <span className="ml-1.5 hidden sm:inline">Compare</span>
                     </Button>
 
                     {/* predict mode toggle + score */}
@@ -3038,6 +3193,20 @@ export default function Home() {
               title: "INSERTs appended",
               description: "The generated rows were added to your editor — click Visualize to run them.",
             });
+          }}
+        />
+      )}
+
+      {/* compare two steps: variable diff between any two points in the trace */}
+      {compareOpen && (
+        <StepCompareDialog
+          open
+          onOpenChange={setCompareOpen}
+          steps={steps.map((s) => ({ desc: s.desc, vars: s.vars }))}
+          currentStepIdx={Math.min(stepIdx, steps.length - 1)}
+          onJump={(i) => {
+            stop();
+            setStepIdx(i);
           }}
         />
       )}

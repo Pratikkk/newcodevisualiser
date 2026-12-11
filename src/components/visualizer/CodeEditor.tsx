@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 interface Props {
   code: string;
@@ -13,6 +13,8 @@ interface Props {
   breakpoints?: Set<number>;
   onToggleBreakpoint?: (line: number) => void;
   placeholder?: string;
+  /** execution frequency per line (line → step count); rendered as heat bars in the gutter */
+  heat?: Map<number, number>;
 }
 
 const LINE_H = 22;
@@ -57,10 +59,28 @@ export function CodeEditor({
   breakpoints,
   onToggleBreakpoint,
   placeholder,
+  heat,
 }: Props) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const lines = code.split("\n");
+
+  // normalize the heat map once per trace: max count → relative intensity
+  const maxHeat = useMemo(() => {
+    let m = 0;
+    if (heat) for (const c of heat.values()) m = Math.max(m, c);
+    return m;
+  }, [heat]);
+
+  const heatColor = (line: number): string | null => {
+    if (!heat || maxHeat === 0) return null;
+    const c = heat.get(line);
+    if (!c) return null;
+    const r = c / maxHeat;
+    if (r >= 0.7) return "heat-rose";
+    if (r >= 0.4) return "heat-amber";
+    return "heat-emerald";
+  };
 
   // keep gutter scrolled with the textarea
   const handleScroll = () => {
@@ -199,6 +219,7 @@ export function CodeEditor({
           const isError = ln === errorLine;
           const isActive = ln === activeLine;
           const hasBp = breakpoints?.has(ln) ?? false;
+          const hc = heatColor(ln);
           return (
             <button
               key={i}
@@ -213,9 +234,16 @@ export function CodeEditor({
                     ? "text-emerald-600 font-bold dark:text-emerald-400"
                     : "text-zinc-400 hover:text-zinc-600 dark:text-zinc-600 dark:hover:text-zinc-400"
               } ${onToggleBreakpoint ? "hover:bg-rose-50 dark:hover:bg-rose-950/40" : ""}`}
-              aria-label={`Toggle breakpoint on line ${ln}`}
+              aria-label={`Toggle breakpoint on line ${ln}${hc ? ` — executed ${heat!.get(ln)} time${heat!.get(ln) === 1 ? "" : "s"}` : ""}`}
               aria-pressed={hasBp}
             >
+              {hc && (
+                <span
+                  className={`absolute left-0 top-1/2 h-2 -translate-y-1/2 rounded-r-full ${hc}`}
+                  style={{ width: `${6 + Math.round(((heat!.get(ln) ?? 0) / maxHeat) * 10)}px` }}
+                  aria-hidden="true"
+                />
+              )}
               {hasBp && (
                 <span
                   className="absolute left-1 top-1/2 h-2 w-2 -translate-y-1/2 rounded-full bg-rose-500 shadow-sm dark:bg-rose-500"
@@ -243,6 +271,28 @@ export function CodeEditor({
             aria-hidden="true"
           />
         )}
+        {/* execution heat tint behind hot lines (only when the heatmap is on) */}
+        {heat &&
+          maxHeat > 0 &&
+          [...heat.entries()].map(([ln, c]) => {
+            if (ln > lines.length) return null;
+            const r = c / maxHeat;
+            if (r < 0.15) return null;
+            const cls =
+              r >= 0.7
+                ? "bg-rose-200/45 dark:bg-rose-500/15"
+                : r >= 0.4
+                  ? "bg-amber-200/45 dark:bg-amber-500/15"
+                  : "bg-emerald-200/45 dark:bg-emerald-500/15";
+            return (
+              <div
+                key={`heat-${ln}`}
+                className={`absolute left-0 right-0 pointer-events-none ${cls}`}
+                style={{ top: 12 + (ln - 1) * LINE_H, height: LINE_H }}
+                aria-hidden="true"
+              />
+            );
+          })}
         <textarea
           ref={taRef}
           value={code}

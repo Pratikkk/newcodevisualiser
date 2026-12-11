@@ -20,6 +20,17 @@ export interface TimelineStepLite {
   nodeId?: string;
 }
 
+interface Props {
+  steps: TimelineStepLite[];
+  stepIdx: number;
+  breakpoints: Set<number>;
+  /** step indices the user bookmarked — rendered as amber bars under the rail */
+  bookmarks?: Set<number>;
+  /** optional lookup for the flow node kind of a step (SQL mode has none) */
+  nodeKind?: (nodeId: string) => string | undefined;
+  onJump: (i: number) => void;
+}
+
 /**
  * Long traces (deep loops, big inputs) can produce thousands of steps —
  * rendering one DOM tick per step makes every playback tick re-diff thousands
@@ -143,16 +154,10 @@ export function TimelineScrubber({
   steps,
   stepIdx,
   breakpoints,
+  bookmarks,
   nodeKind,
   onJump,
-}: {
-  steps: TimelineStepLite[];
-  stepIdx: number;
-  breakpoints: Set<number>;
-  /** optional lookup for the flow node kind of a step (SQL mode has none) */
-  nodeKind?: (nodeId: string) => string | undefined;
-  onJump: (i: number) => void;
-}) {
+}: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -270,6 +275,20 @@ export function TimelineScrubber({
             />
           ))}
 
+        {/* bookmark markers (bottom edge, taller bars — distinct from breakpoint dots) */}
+        {!single &&
+          bookmarks &&
+          [...bookmarks]
+            .filter((i) => i >= 0 && i <= max)
+            .map((i) => (
+              <span
+                key={`bm-${i}`}
+                className="pointer-events-none absolute bottom-0.5 h-2.5 w-[3px] -translate-x-1/2 rounded-full bg-amber-600 ring-1 ring-white dark:ring-zinc-950"
+                style={{ left: `calc(8px + ${(i / max) * 100}% * (100% - 16px) / 100%)` }}
+                aria-hidden
+              />
+            ))}
+
         {/* step ticks (down-sampled into buckets for very long traces) */}
         {!single &&
           ticks.map((t) => (
@@ -330,6 +349,9 @@ export function TimelineScrubber({
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden /> breakpoint
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2.5 w-[3px] rounded-full bg-amber-600" aria-hidden /> bookmark
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden /> output
