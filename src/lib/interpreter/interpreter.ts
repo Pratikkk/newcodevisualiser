@@ -402,6 +402,9 @@ export function jsToString(v: unknown, depth = 0): string {
   if (typeof v === "number") {
     if (Number.isNaN(v)) return "NaN";
     if (!Number.isFinite(v)) return v > 0 ? "Infinity" : "-Infinity";
+    // integers print verbatim — the ×1e10 rounding below only exists to clean
+    // up float noise (0.30000000000000004) and would corrupt big safe integers
+    if (Number.isInteger(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER) return String(v);
     return String(Math.round(v * 1e10) / 1e10);
   }
   if (typeof v === "boolean") return String(v);
@@ -433,6 +436,9 @@ export function formatValue(v: unknown, depth = 0): string {
   if (typeof v === "number") {
     if (Number.isNaN(v)) return "NaN";
     if (!Number.isFinite(v)) return v > 0 ? "Infinity" : "-Infinity";
+    // integers print verbatim — the ×1e10 rounding below only exists to clean
+    // up float noise (0.30000000000000004) and would corrupt big safe integers
+    if (Number.isInteger(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER) return String(v);
     return String(Math.round(v * 1e10) / 1e10);
   }
   if (typeof v === "string") {
@@ -663,6 +669,28 @@ const MATH_CONSTS: Record<string, number> = {
   SQRT2: Math.SQRT2,
 };
 
+/** Number constants readable via property access, e.g. Number.MAX_SAFE_INTEGER */
+const NUMBER_CONSTS: Record<string, number> = {
+  MAX_SAFE_INTEGER: Number.MAX_SAFE_INTEGER,
+  MIN_SAFE_INTEGER: Number.MIN_SAFE_INTEGER,
+  MAX_VALUE: Number.MAX_VALUE,
+  MIN_VALUE: Number.MIN_VALUE,
+  EPSILON: Number.EPSILON,
+  POSITIVE_INFINITY: Number.POSITIVE_INFINITY,
+  NEGATIVE_INFINITY: Number.NEGATIVE_INFINITY,
+  NaN: NaN,
+};
+
+/** Number statics callable as Number.isInteger(x) etc. */
+const NUMBER_STATIC_FNS: Record<string, (v: unknown) => unknown> = {
+  isInteger: (v) => typeof v === "number" && Number.isInteger(v),
+  isSafeInteger: (v) => typeof v === "number" && Number.isSafeInteger(v),
+  isFinite: (v) => typeof v === "number" && Number.isFinite(v),
+  isNaN: (v) => typeof v === "number" && Number.isNaN(v),
+  parseFloat: (v) => parseFloat(jsToString(v)),
+  parseInt: (v) => parseInt(jsToString(v), 10),
+};
+
 const ARRAY_CALLBACK_METHODS = new Set([
   "forEach",
   "map",
@@ -672,6 +700,8 @@ const ARRAY_CALLBACK_METHODS = new Set([
   "flatMap",
   "find",
   "findIndex",
+  "findLast",
+  "findLastIndex",
   "some",
   "every",
 ]);
@@ -1660,6 +1690,11 @@ class Interpreter {
       if (typeof obj === "string") return obj.length;
       throw new RuntimeErrorX(`${formatValue(obj)} has no length`, e.line);
     }
+    if (isNative(obj)) {
+      // Number.MAX_SAFE_INTEGER etc. — constants on the Number builtin
+      const nat = obj as NativeFn;
+      if (nat.name === "Number" && e.prop in NUMBER_CONSTS) return NUMBER_CONSTS[e.prop];
+    }
     if (isSetVal(obj)) {
       if (e.prop === "size") return obj.__set.length;
       throw new RuntimeErrorX(`Set has no property '.${e.prop}'`, e.line);
@@ -1912,6 +1947,14 @@ class Interpreter {
         return fn(...args);
       }
 
+      // Number.* statics (Number.isInteger, Number.parseFloat, ...)
+      if (callee.obj.kind === "Ident" && callee.obj.name === "Number") {
+        const fn = NUMBER_STATIC_FNS[callee.prop];
+        if (!fn) throw new RuntimeErrorX(`Number.${callee.prop} is not supported`, e.line);
+        const arg = e.args.length > 0 ? this.evalExpr(e.args[0], env) : undefined;
+        return fn(arg);
+      }
+
       // global namespaces
       if (callee.obj.kind === "Ident") {
         const ns = callee.obj.name;
@@ -2051,6 +2094,41 @@ class Interpreter {
             return [...s];
           case "entries":
             return s.map((v) => [v, v]);
+          case "union":
+          case "intersection":
+          case "difference":
+          case "symmetricDifference": {
+            const other = args[0];
+            const otherItems: unknown[] = [];
+            if (isSetVal(other)) otherItems.push(...other.__set);
+            else collectInto(other, otherItems, e.line);
+            const inOther = (x: unknown) => otherItems.some((y) => keyEq(x, y));
+            const out: unknown[] = [];
+            const pushUnique = (x: unknown) => {
+              if (!out.some((y) => keyEq(x, y))) out.push(x);
+            };
+            if (callee.prop === "union") {
+              for (const x of s) pushUnique(x);
+              for (const x of otherItems) pushUnique(x);
+            } else if (callee.prop === "intersection") {
+              for (const x of s) if (inOther(x)) pushUnique(x);
+            } else if (callee.prop === "difference") {
+              for (const x of s) if (!inOther(x)) pushUnique(x);
+            } else {
+              for (const x of s) if (!inOther(x)) pushUnique(x);
+              for (const x of otherItems) if (!s.some((y) => keyEq(x, y))) pushUnique(x);
+            }
+            return { __set: out } as SetVal;
+          }
+          case "isSubsetOf":
+          case "isSupersetOf": {
+            const other = args[0];
+            if (!isSetVal(other)) throw new RuntimeErrorX(`.${callee.prop}() requires a Set argument`, e.line);
+            const o = other.__set;
+            return callee.prop === "isSubsetOf"
+              ? s.every((x) => o.some((y) => keyEq(x, y)))
+              : o.every((x) => s.some((y) => keyEq(x, y)));
+          }
           default:
             throw new RuntimeErrorX(`Set method '.${callee.prop}()' is not supported`, e.line);
         }
@@ -2415,6 +2493,18 @@ class Interpreter {
               return obj.find((item, idx) => Boolean(callCb(item, idx)));
             case "findIndex":
               return obj.findIndex((item, idx) => Boolean(callCb(item, idx)));
+            case "findLast": {
+              for (let i = obj.length - 1; i >= 0; i--) {
+                if (Boolean(callCb(obj[i], i))) return obj[i];
+              }
+              return undefined;
+            }
+            case "findLastIndex": {
+              for (let i = obj.length - 1; i >= 0; i--) {
+                if (Boolean(callCb(obj[i], i))) return i;
+              }
+              return -1;
+            }
             case "some":
               return obj.some((item, idx) => Boolean(callCb(item, idx)));
             case "every":
@@ -2441,6 +2531,16 @@ class Interpreter {
             return obj.length;
           case "pop":
             return obj.pop();
+          case "at": {
+            const i = typeof args[0] === "number" ? args[0] : Number(jsToString(args[0]));
+            if (!Number.isInteger(i)) throw new RuntimeErrorX(".at() requires an integer index", e.line);
+            return obj[i < 0 ? obj.length + i : i];
+          }
+          case "splice": {
+            const start = typeof args[0] === "number" ? args[0] : 0;
+            const delCount = args.length > 1 && typeof args[1] === "number" ? args[1] : obj.length - start;
+            return obj.splice(start, delCount, ...args.slice(2));
+          }
           case "indexOf":
             return obj.findIndex((x) => x === args[0]);
           case "lastIndexOf":
@@ -2543,6 +2643,19 @@ class Interpreter {
             return obj.trimStart();
           case "trimEnd":
             return obj.trimEnd();
+          case "at": {
+            const i = typeof args[0] === "number" ? args[0] : Number(jsToString(args[0]));
+            if (!Number.isInteger(i)) throw new RuntimeErrorX(".at() requires an integer index", e.line);
+            return obj[i < 0 ? obj.length + i : i];
+          }
+          case "padStart": {
+            const len = typeof args[0] === "number" ? args[0] : 0;
+            return obj.padStart(len, args.length > 1 ? jsToString(args[1]) : " ");
+          }
+          case "padEnd": {
+            const len = typeof args[0] === "number" ? args[0] : 0;
+            return obj.padEnd(len, args.length > 1 ? jsToString(args[1]) : " ");
+          }
           case "startsWith":
             return obj.startsWith(jsToString(args[0]));
           case "endsWith":
