@@ -17,7 +17,6 @@ export const AI_LANGUAGES: Record<string, string> = {
 };
 
 const SYSTEM_PROMPT = `You are a deterministic code simulator that converts a program into a machine-readable visualization trace, like a debugger stepping through every statement. You simulate the program EXACTLY — never guess or invent behavior.
-
 Respond with ONLY one valid JSON object (no markdown fences, no commentary) with this exact shape:
 {
   "nodes": [{"id":"n1","kind":"start","label":"START","line":1,"col":0,"row":0,"section":"main"}],
@@ -50,6 +49,39 @@ STEPS RULES:
 - Output the JSON compactly, with no extra whitespace.
 - If the code has a syntax error you cannot simulate, respond with: {"nodes":[],"edges":[],"steps":[],"error":{"message":"<brief error>","line":N}}`;
 
+/**
+ * Language-specific addenda appended to SYSTEM_PROMPT. C++ gets a rich
+ * addendum so the AI trace handles the STL, OOP, pointers/references and
+ * stream formatting the way a real debugger would present them.
+ */
+export const LANGUAGE_ADDENDA: Record<string, string> = {
+  cpp: `C++ SPECIFIC RULES:
+- Data types in "vars":
+  - int/double/bool: plain values (bool as true/false).
+  - std::string: quoted, e.g. "hello".
+  - C arrays and std::vector/std::array: JSON arrays, e.g. [5, 1, 4].
+  - std::vector<std::string>: ["a", "b"].
+  - std::pair: [first, second]. std::map/std::unordered_map: {"key": value}. std::set: ["a", "b"].
+- Supported constructs you MUST trace correctly:
+  - std::vector methods: push_back, pop_back, size, empty, clear, insert, erase, front, back, at, resize; range-based for (for (int x : v) and for (auto& x : v)).
+  - std::string methods: length/size, substr, find, empty, push_back, at, append, compare; operator + and ==.
+  - std::map / std::set: operator [], count, find, insert, erase, size.
+  - C-style arrays (int arr[10]) and 2D arrays (int m[3][3]).
+  - STL algorithms: sort (with or without comparator), reverse, max_element, min_element, accumulate, find, count — show the resulting container state after each call.
+  - structs and classes: a class/struct with fields and methods — when a method runs, list its object's fields in "vars" with scope = the object name (e.g. name "balance", scope "acct"). Constructors count as one step. Prefer plain field names over mangled paths.
+  - references (int& r = x) and pointers (int* p = &x): list the ALIASED variable it reads like "*p (= x) -> 5"; after writes through the pointer/reference, update the pointed-to variable's value in vars.
+  - functions with reference parameters (vector<int>& v, int& out) — reflect mutations of caller state; pass-by-value params only live in the function's scope.
+  - recursion (factorial, fibonacci, dfs) with the per-call frame in scope.
+  - do-while loops, ternary operators, switch/case (each case check is a decision), goto NOT supported.
+  - const/static members, default parameters, function overloading — pick the overload the real compiler would.
+- cout/cin formatting: reproduce EXACTLY what the real iostream emits:
+  - "cout << a << " " << b << endl" is one step with one output string like "3 4".
+  - fixed/setprecision(n) rounds decimals like C++ does; default cout prints at most 6 significant digits (e.g. 3.14159 -> "3.14159", 2.5 -> "2.5", 10.0 -> "10").
+  - endl and "\\n" both produce a new line; never merge two cout statements into one output line.
+- Ignore #include/#define lines (no steps for them); the trace starts at main().
+- Integer division truncates toward zero (7 / 2 == 3); integer overflow is NOT simulated; uninitialized locals read as 0.`,
+};
+
 export interface AiAnalyzeResult {
   trace: unknown;
 }
@@ -62,12 +94,16 @@ export async function analyzeTraceAi(code: string, language: string): Promise<Ai
   const userContent = [
     `Language: ${AI_LANGUAGES[language]}`,
     "",
+    LANGUAGE_ADDENDA[language] ? `Extra rules for this language:\n${LANGUAGE_ADDENDA[language]}` : "",
+    "",
     "Produce the visualization trace JSON for this program. Simulate it exactly.",
     "",
     "```",
     code,
     "```",
-  ].join("\n");
+  ]
+    .filter((s) => s !== "")
+    .join("\n");
 
   const zai = await ZAI.create();
   const completion = await zai.chat.completions.create({

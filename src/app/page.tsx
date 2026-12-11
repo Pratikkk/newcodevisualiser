@@ -35,6 +35,7 @@ import { RecursionTreePanel } from "@/components/visualizer/RecursionTreePanel";
 import { MemoryPanel } from "@/components/visualizer/MemoryPanel";
 import { DataStructuresPanel } from "@/components/visualizer/DataStructuresPanel";
 import { DomPanel } from "@/components/visualizer/DomPanel";
+import { VizStatusStrip } from "@/components/visualizer/VizStatusStrip";
 import { PredictionOverlay } from "@/components/visualizer/PredictionOverlay";
 import { QuizPanel } from "@/components/visualizer/QuizPanel";
 import { BugHuntPanel } from "@/components/visualizer/BugHuntPanel";
@@ -1774,6 +1775,19 @@ export default function Home() {
                   </Button>
                 )}
               </div>
+
+              {/* outcome clue: did the code visualize, for every language */}
+              <VizStatusStrip
+                analyzing={analyzing}
+                statusText={wasmStatus}
+                language={language}
+                result={result}
+                hasResult={result !== null}
+                execInfo={execInfo}
+                isSql={isSql}
+                hasDom={hasDom}
+                outputCount={allOutputs.filter((o) => o.trim() !== "").length}
+              />
               {prevRunStats && lastRunStats && (
                 <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 p-3 text-xs">
                   <div className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">

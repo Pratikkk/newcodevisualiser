@@ -126,11 +126,13 @@ function isMapVal(v: unknown): v is MapVal {
  */
 export type DomVal = {
   __dom: true;
-  tag: string; // lowercase tag name; "#text" for text nodes
+  tag: string; // lowercase tag name; "#text" for text nodes; "#fragment" for fragments
   text: string; // text content (textContent backing store)
   attrs: Record<string, string>;
   children: DomVal[];
   style: Record<string, string>;
+  /** event handlers registered via addEventListener (type → handlers) */
+  handlers?: Record<string, unknown[]>;
   /** dunder key so JSON.stringify cleanup skips the parent back-reference */
   __parent: DomVal | null;
 };
@@ -141,6 +143,10 @@ export interface DomSnapNode {
   id?: string;
   cls?: string;
   text?: string;
+  /** extra attributes beyond id/class (href, data-*, type, …) */
+  attrs?: Record<string, string>;
+  /** inline style declarations */
+  style?: Record<string, string>;
   children: DomSnapNode[];
 }
 
@@ -149,7 +155,7 @@ function isDomVal(v: unknown): v is DomVal {
 }
 
 function newEl(tag: string): DomVal {
-  return {
+  const el: DomVal = {
     __dom: true,
     tag: tag.toLowerCase(),
     text: "",
@@ -158,10 +164,15 @@ function newEl(tag: string): DomVal {
     style: {},
     __parent: null,
   };
+  // hidden marker so `el.style.color = ...` writes can touch the DOM snapshot
+  (el.style as Record<string, unknown>).__styleOf = el;
+  return el;
 }
 
 const MAX_DOM_DEPTH = 12;
 const MAX_DOM_CHILDREN = 40;
+const MAX_DOM_ATTRS = 4;
+const MAX_DOM_STYLE = 4;
 
 /** Snapshot the virtual DOM tree rooted at `v` into a plain JSON shape. */
 function serializeDom(v: DomVal, depth = 0): DomSnapNode {
@@ -169,6 +180,24 @@ function serializeDom(v: DomVal, depth = 0): DomSnapNode {
   if (v.attrs.id) snap.id = v.attrs.id;
   if (v.attrs.class) snap.cls = v.attrs.class;
   if (v.text) snap.text = v.text.length > 48 ? `${v.text.slice(0, 45)}…` : v.text;
+  // extra attributes (skipping id/class which get their own chips)
+  const extraAttrs = Object.entries(v.attrs).filter(([k]) => k !== "id" && k !== "class");
+  if (extraAttrs.length > 0) {
+    snap.attrs = Object.fromEntries(
+      extraAttrs.slice(0, MAX_DOM_ATTRS).map(([k, val]) => [k, val.length > 24 ? `${val.slice(0, 21)}…` : val]),
+    );
+    if (extraAttrs.length > MAX_DOM_ATTRS) {
+      snap.attrs[`+${extraAttrs.length - MAX_DOM_ATTRS} more`] = "";
+    }
+  }
+  // inline style
+  const styleEntries = Object.entries(v.style).filter(([k]) => !k.startsWith("__"));
+  if (styleEntries.length > 0) {
+    snap.style = Object.fromEntries(styleEntries.slice(0, MAX_DOM_STYLE));
+    if (styleEntries.length > MAX_DOM_STYLE) {
+      snap.style[`+${styleEntries.length - MAX_DOM_STYLE} more`] = "";
+    }
+  }
   if (depth >= MAX_DOM_DEPTH) return snap;
   for (const c of v.children.slice(0, MAX_DOM_CHILDREN)) {
     snap.children.push(serializeDom(c, depth + 1));
@@ -183,8 +212,14 @@ function serializeDom(v: DomVal, depth = 0): DomSnapNode {
   return snap;
 }
 
-/** Append `child` to `parent`, detaching it from any previous parent first. */
+/** Append `child` to `parent`, detaching it from any previous parent first.
+ * Fragments splice their children in, matching real DOM semantics. */
 function domAppend(parent: DomVal, child: DomVal): void {
+  if (child.tag === "#fragment") {
+    for (const c of [...child.children]) domAppend(parent, c);
+    child.children = [];
+    return;
+  }
   if (child.__parent) {
     const siblings = child.__parent.children;
     const i = siblings.indexOf(child);
@@ -279,6 +314,51 @@ function domMatches(el: DomVal, sel: string): boolean {
   if (s.startsWith("#")) return el.attrs.id === s.slice(1);
   if (s.startsWith(".")) return classListArr(el).includes(s.slice(1));
   return el.tag === s.toLowerCase();
+}
+
+/** camelCase → kebab-case, for the dataset API (fooBar → data-foo-bar). */
+function camelToKebab(s: string): string {
+  return s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+}
+
+/** kebab-case → camelCase, for dataset reads. */
+function kebabToCamel(s: string): string {
+  return s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+}
+
+/** A live Proxy over an element's data-* attributes — the dataset API. */
+function makeDataset(el: DomVal, touch: () => void): Record<string, string> {
+  return new Proxy({} as Record<string, string>, {
+    get(_t, prop) {
+      if (typeof prop !== "string") return undefined;
+      if (prop === "__styleOf") return undefined;
+      return el.attrs[`data-${camelToKebab(prop)}`];
+    },
+    set(_t, prop, value) {
+      if (typeof prop !== "string") return false;
+      el.attrs[`data-${camelToKebab(prop)}`] = String(value);
+      touch();
+      return true;
+    },
+    deleteProperty(_t, prop) {
+      if (typeof prop !== "string") return false;
+      delete el.attrs[`data-${camelToKebab(prop)}`];
+      touch();
+      return true;
+    },
+    has(_t, prop) {
+      return typeof prop === "string" && `data-${camelToKebab(prop)}` in el.attrs;
+    },
+    ownKeys() {
+      return Object.keys(el.attrs)
+        .filter((k) => k.startsWith("data-"))
+        .map((k) => kebabToCamel(k.slice(5)));
+    },
+    getOwnPropertyDescriptor() {
+      // required when ownKeys is overridden; marks entries as configurable
+      return { enumerable: true, configurable: true, writable: true, value: "" };
+    },
+  });
 }
 
 function domQuery(root: DomVal, sel: string): DomVal | null {
@@ -510,9 +590,11 @@ class Tracer {
       );
     }
     // serialize the DOM tree only when a mutation happened since the last
-    // step — unchanged steps reuse the same snapshot object reference
+    // step — unchanged steps reuse the same snapshot object reference.
+    // domVersion starts at 0 and only touchDom() bumps it, so programs that
+    // never touch the virtual DOM produce no snapshots at all (no DOM tab).
     let dom = this.domSnap;
-    if (this.domRoot && this.domVersion !== this.domSnapVersion) {
+    if (this.domRoot && this.domVersion > 0 && this.domVersion !== this.domSnapVersion) {
       dom = serializeDom(this.domRoot);
       this.domSnap = dom;
       this.domSnapVersion = this.domVersion;
@@ -605,6 +687,8 @@ class Interpreter {
   private inlineNode = "";
   /** root element of the sandbox virtual DOM (document.body) */
   private domBody: DomVal | null = null;
+  /** document-level event handlers (addEventListener on document) */
+  private domDocHandlers: Record<string, unknown[]> = {};
 
   constructor(meta: FlowMeta) {
     this.meta = meta;
@@ -736,6 +820,44 @@ class Interpreter {
           const out: DomVal[] = [];
           domQueryAll(body, jsToString(a[0]), out);
           return out;
+        },
+      } as NativeFn,
+      createDocumentFragment: {
+        __native: true,
+        name: "document.createDocumentFragment",
+        fn: () => {
+          touch();
+          return newEl("#fragment");
+        },
+      } as NativeFn,
+      createComment: {
+        __native: true,
+        name: "document.createComment",
+        fn: (a: unknown[]) => {
+          const node = newEl("#comment");
+          node.text = jsToString(a[0]);
+          touch();
+          return node;
+        },
+      } as NativeFn,
+      addEventListener: {
+        __native: true,
+        name: "document.addEventListener",
+        fn: (a: unknown[]) => {
+          const type = jsToString(a[0]);
+          if (!isFn(a[1]) && !isNative(a[1])) return;
+          (this.domDocHandlers[type] ??= []).push(a[1]);
+        },
+      } as NativeFn,
+      removeEventListener: {
+        __native: true,
+        name: "document.removeEventListener",
+        fn: (a: unknown[]) => {
+          const type = jsToString(a[0]);
+          const list = this.domDocHandlers[type];
+          if (!list) return;
+          const i = list.indexOf(a[1]);
+          if (i >= 0) list.splice(i, 1);
         },
       } as NativeFn,
     };
@@ -1207,6 +1329,17 @@ class Interpreter {
           case "style":
             if (typeof value === "string") el.style = parseStyle(value);
             else if (isRecord(value)) el.style = { ...(value as Record<string, string>) };
+            (el.style as Record<string, unknown>).__styleOf = el;
+            this.tracer.touchDom();
+            return;
+          case "dataset":
+            // el.dataset = {...} — merge all entries into data-* attributes
+            if (isRecord(value)) {
+              for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+                el.attrs[`data-${camelToKebab(k)}`] = jsToString(v);
+              }
+              this.tracer.touchDom();
+            }
             return;
           default:
             throw new RuntimeErrorX(
@@ -1217,20 +1350,25 @@ class Interpreter {
       }
       if (isRecord(obj)) {
         const rec = obj as Record<string, unknown>;
+        const isStyleWrite = !!rec.__styleOf; // writing el.style.someProp
         if (expr.op === "=") {
           rec[expr.target.prop] = value;
+          if (isStyleWrite) this.tracer.touchDom();
           return;
         }
         if (expr.op === "&&=") {
           if (rec[expr.target.prop]) rec[expr.target.prop] = value;
+          if (isStyleWrite) this.tracer.touchDom();
           return;
         }
         if (expr.op === "||=") {
           if (!rec[expr.target.prop]) rec[expr.target.prop] = value;
+          if (isStyleWrite) this.tracer.touchDom();
           return;
         }
         const binOp = expr.op.slice(0, -1);
         rec[expr.target.prop] = this.applyBinary(binOp, rec[expr.target.prop], value, expr.line);
+        if (isStyleWrite) this.tracer.touchDom();
         return;
       }
       throw new RuntimeErrorX(
@@ -1532,12 +1670,25 @@ class Interpreter {
     }
     if (isDomVal(obj)) {
       const el = obj;
+      const firstElementIdx = () => el.children.findIndex((c) => c.tag !== "#text" && c.tag !== "#comment");
+      const lastElementIdx = () => {
+        for (let i = el.children.length - 1; i >= 0; i--) {
+          if (el.children[i].tag !== "#text" && el.children[i].tag !== "#comment") return i;
+        }
+        return -1;
+      };
       switch (e.prop) {
         case "textContent":
         case "innerText":
           return el.text;
         case "innerHTML":
           return buildHtml(el.children);
+        case "outerHTML":
+          return el.tag === "#text"
+            ? el.text
+            : `<${el.tag}${Object.entries(el.attrs)
+                .map(([k, v]) => ` ${k}="${v}"`)
+                .join("")}>${el.text}${buildHtml(el.children)}</${el.tag}>`;
         case "id":
           return el.attrs.id ?? "";
         case "className":
@@ -1545,15 +1696,64 @@ class Interpreter {
           return el.attrs.class ?? "";
         case "tagName":
         case "tag":
-          return el.tag;
+          return el.tag === "#text" ? "" : el.tag.toUpperCase();
+        case "nodeName":
+          return el.tag === "#text" ? "#text" : el.tag === "#comment" ? "#comment" : el.tag.toUpperCase();
+        case "nodeType":
+          return el.tag === "#text" ? 3 : el.tag === "#comment" ? 8 : el.tag === "#fragment" ? 11 : 1;
         case "children":
           return [...el.children];
         case "childElementCount":
-          return el.children.length;
+          return el.children.filter((c) => c.tag !== "#text" && c.tag !== "#comment").length;
+        case "parentElement":
+        case "parentNode":
+          return el.__parent;
+        case "firstChild":
+          return el.children[0] ?? null;
+        case "lastChild":
+          return el.children[el.children.length - 1] ?? null;
+        case "firstElementChild": {
+          const i = firstElementIdx();
+          return i >= 0 ? el.children[i] : null;
+        }
+        case "lastElementChild": {
+          const i = lastElementIdx();
+          return i >= 0 ? el.children[i] : null;
+        }
+        case "nextSibling":
+        case "previousSibling": {
+          if (!el.__parent) return null;
+          const sibs = el.__parent.children;
+          const i = sibs.indexOf(el);
+          const t = e.prop === "nextSibling" ? i + 1 : i - 1;
+          return sibs[t] ?? null;
+        }
+        case "nextElementSibling":
+        case "previousElementSibling": {
+          if (!el.__parent) return null;
+          const sibs = el.__parent.children;
+          const i = sibs.indexOf(el);
+          if (e.prop === "nextElementSibling") {
+            for (let t = i + 1; t < sibs.length; t++) {
+              if (sibs[t].tag !== "#text" && sibs[t].tag !== "#comment") return sibs[t];
+            }
+            return null;
+          }
+          for (let t = i - 1; t >= 0; t--) {
+            if (sibs[t].tag !== "#text" && sibs[t].tag !== "#comment") return sibs[t];
+          }
+          return null;
+        }
+        case "attributes":
+          return { ...el.attrs };
+        case "dataset":
+          return makeDataset(el, () => this.tracer?.touchDom());
         case "style":
           return el.style;
         case "classList":
           return {
+            length: classListArr(el).length,
+            value: el.attrs.class ?? "",
             add: {
               __native: true,
               name: "classList.add",
@@ -1584,14 +1784,36 @@ class Interpreter {
               name: "classList.toggle",
               fn: (a: unknown[]) => {
                 const c = jsToString(a[0]);
+                const force = typeof a[1] === "boolean" ? a[1] : undefined;
                 const arr = classListArr(el);
                 const i = arr.indexOf(c);
-                if (i >= 0) arr.splice(i, 1);
-                else arr.push(c);
+                const add = force !== undefined ? force : i < 0;
+                if (add && i < 0) arr.push(c);
+                else if (!add && i >= 0) arr.splice(i, 1);
                 setClassList(el, arr);
                 this.tracer.touchDom();
-                return i < 0;
+                return add;
               },
+            } as NativeFn,
+            replace: {
+              __native: true,
+              name: "classList.replace",
+              fn: (a: unknown[]) => {
+                const oldC = jsToString(a[0]);
+                const newC = jsToString(a[1]);
+                const arr = classListArr(el);
+                const i = arr.indexOf(oldC);
+                if (i < 0) return false;
+                arr[i] = newC;
+                setClassList(el, arr);
+                this.tracer.touchDom();
+                return true;
+              },
+            } as NativeFn,
+            item: {
+              __native: true,
+              name: "classList.item",
+              fn: (a: unknown[]) => classListArr(el)[typeof a[0] === "number" ? a[0] : -1] ?? null,
             } as NativeFn,
             contains: {
               __native: true,
@@ -1887,6 +2109,23 @@ class Interpreter {
       if (isDomVal(obj)) {
         const el = obj;
         const args = callArgs();
+        const fireEvent = (target: DomVal, type: string, line: number): number => {
+          // bubble from target up to document.body, then fire document handlers
+          let fired = 0;
+          for (let n: DomVal | null = target; n; n = n.__parent) {
+            for (const h of n.handlers?.[type] ?? []) {
+              if (isFn(h)) this.callFunction(h, [target], line, "");
+              else if (isNative(h)) (h as NativeFn).fn([target]);
+              fired++;
+            }
+          }
+          for (const h of this.domDocHandlers[type] ?? []) {
+            if (isFn(h)) this.callFunction(h, [target], line, "");
+            else if (isNative(h)) (h as NativeFn).fn([target]);
+            fired++;
+          }
+          return fired;
+        };
         switch (callee.prop) {
           case "appendChild": {
             const child = args[0];
@@ -1909,9 +2148,31 @@ class Interpreter {
             this.tracer.touchDom();
             return undefined;
           }
+          case "prepend": {
+            for (const a of [...args].reverse()) {
+              if (isDomVal(a)) {
+                if (a.__parent) {
+                  const i = a.__parent.children.indexOf(a);
+                  if (i >= 0) a.__parent.children.splice(i, 1);
+                }
+                a.__parent = el;
+                el.children.unshift(a);
+              } else {
+                const t = newEl("#text");
+                t.text = jsToString(a);
+                t.__parent = el;
+                el.children.unshift(t);
+              }
+            }
+            this.tracer.touchDom();
+            return undefined;
+          }
           case "removeChild": {
             const child = args[0];
-            const i = isDomVal(child) ? el.children.indexOf(child) : -1;
+            if (!isDomVal(child)) {
+              throw new RuntimeErrorX(".removeChild() requires a DOM element", e.line);
+            }
+            const i = el.children.indexOf(child);
             if (i < 0) {
               throw new RuntimeErrorX(".removeChild() — node is not a child of this element", e.line);
             }
@@ -1920,6 +2181,153 @@ class Interpreter {
             this.tracer.touchDom();
             return child;
           }
+          case "insertBefore": {
+            const [node, ref] = args;
+            if (!isDomVal(node)) {
+              throw new RuntimeErrorX(".insertBefore() requires a DOM element to insert", e.line);
+            }
+            if (node.tag === "#fragment") {
+              // insert all fragment children before ref
+              const refIdx = isDomVal(ref) ? el.children.indexOf(ref) : el.children.length;
+              const fragKids = [...node.children];
+              for (const c of fragKids) {
+                if (c.__parent) {
+                  const j = c.__parent.children.indexOf(c);
+                  if (j >= 0) c.__parent.children.splice(j, 1);
+                }
+                c.__parent = el;
+              }
+              el.children.splice(refIdx < 0 ? el.children.length : refIdx, 0, ...fragKids);
+              node.children = [];
+              this.tracer.touchDom();
+              return node;
+            }
+            if (node.__parent) {
+              const i = node.__parent.children.indexOf(node);
+              if (i >= 0) node.__parent.children.splice(i, 1);
+            }
+            const refIdx = isDomVal(ref) ? el.children.indexOf(ref) : el.children.length;
+            if (refIdx < 0) {
+              throw new RuntimeErrorX(".insertBefore() — the reference node is not a child of this element", e.line);
+            }
+            node.__parent = el;
+            el.children.splice(refIdx, 0, node);
+            this.tracer.touchDom();
+            return node;
+          }
+          case "replaceChild": {
+            const [node, old] = args;
+            if (!isDomVal(node)) throw new RuntimeErrorX(".replaceChild() requires a DOM element", e.line);
+            if (!isDomVal(old)) throw new RuntimeErrorX(".replaceChild() — the old node must be a DOM element", e.line);
+            const i = el.children.indexOf(old);
+            if (i < 0) throw new RuntimeErrorX(".replaceChild() — the old node is not a child of this element", e.line);
+            if (node.__parent) {
+              const j = node.__parent.children.indexOf(node);
+              if (j >= 0) node.__parent.children.splice(j, 1);
+            }
+            old.__parent = null;
+            node.__parent = el;
+            el.children[i] = node;
+            this.tracer.touchDom();
+            return old;
+          }
+          case "replaceWith": {
+            const node = args[0];
+            if (el.__parent && isDomVal(node)) {
+              const i = el.__parent.children.indexOf(el);
+              if (i >= 0) {
+                if (node.__parent) {
+                  const j = node.__parent.children.indexOf(node);
+                  if (j >= 0) node.__parent.children.splice(j, 1);
+                }
+                el.__parent.children[i] = node;
+                node.__parent = el.__parent;
+              }
+              el.__parent = null;
+              this.tracer.touchDom();
+            }
+            return undefined;
+          }
+          case "cloneNode": {
+            const deep = args[0] === true;
+            const clone = (src: DomVal): DomVal => {
+              const c = newEl(src.tag);
+              c.attrs = { ...src.attrs };
+              c.style = { ...src.style };
+              (c.style as Record<string, unknown>).__styleOf = c;
+              c.text = src.text;
+              if (deep) {
+                for (const child of src.children) {
+                  const cc = clone(child);
+                  cc.__parent = c;
+                  c.children.push(cc);
+                }
+              }
+              return c;
+            };
+            const c = clone(el);
+            this.tracer.touchDom();
+            return c;
+          }
+          case "closest": {
+            const sel = jsToString(args[0]);
+            for (let n: DomVal | null = el; n; n = n.__parent) {
+              if (domMatches(n, sel)) return n;
+            }
+            return null;
+          }
+          case "matches":
+            return domMatches(el, jsToString(args[0]));
+          case "getElementsByTagName": {
+            const tag = jsToString(args[0]).toLowerCase();
+            const out: DomVal[] = [];
+            const dfs = (n: DomVal): void => {
+              for (const c of n.children) {
+                if (c.tag === tag) out.push(c);
+                dfs(c);
+              }
+            };
+            dfs(el);
+            return out;
+          }
+          case "getElementsByClassName": {
+            const cls = jsToString(args[0]);
+            const out: DomVal[] = [];
+            const dfs = (n: DomVal): void => {
+              for (const c of n.children) {
+                if (classListArr(c).includes(cls)) out.push(c);
+                dfs(c);
+              }
+            };
+            dfs(el);
+            return out;
+          }
+          case "hasChildNodes":
+            return el.children.length > 0;
+          case "addEventListener": {
+            const type = jsToString(args[0]);
+            if (!isFn(args[1]) && !isNative(args[1])) {
+              throw new RuntimeErrorX(".addEventListener() requires a function argument", e.line);
+            }
+            (el.handlers ??= {})[type] ??= [];
+            el.handlers[type].push(args[1]);
+            return undefined;
+          }
+          case "removeEventListener": {
+            const type = jsToString(args[0]);
+            const list = el.handlers?.[type];
+            if (list) {
+              const i = list.indexOf(args[1]);
+              if (i >= 0) list.splice(i, 1);
+            }
+            return undefined;
+          }
+          case "dispatchEvent": {
+            const type = jsToString(args[0]);
+            return fireEvent(el, type, e.line) > 0;
+          }
+          case "click":
+            return fireEvent(el, "click", e.line) > 0;
           case "remove": {
             if (el.__parent) {
               const i = el.__parent.children.indexOf(el);

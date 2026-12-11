@@ -315,6 +315,89 @@ int main() {
 }`,
   },
   {
+    id: "cpp-stl-showcase",
+    name: "STL vector + algorithms",
+    description: "std::vector with push_back, sort, accumulate and a range-for loop",
+    language: "cpp",
+    code: `#include <iostream>
+#include <vector>
+#include <algorithm>
+#include <numeric>
+using namespace std;
+
+int main() {
+    vector<int> nums;
+
+    nums.push_back(42);
+    nums.push_back(7);
+    nums.push_back(19);
+    nums.push_back(3);
+    cout << "after push_backs: " << nums[0] << " " << nums[1] << endl;
+
+    sort(nums.begin(), nums.end());
+    cout << "sorted: " << nums[0] << " " << nums[1] << " " << nums[2] << endl;
+
+    int total = accumulate(nums.begin(), nums.end(), 0);
+    cout << "sum: " << total << endl;
+
+    for (int x : nums) {
+        if (x > 5) {
+            cout << "big: " << x << endl;
+        }
+    }
+
+    nums.pop_back();
+    cout << "size after pop_back: " << nums.size() << endl;
+    return 0;
+}`,
+  },
+  {
+    id: "cpp-oop-shapes",
+    name: "OOP: classes & inheritance",
+    description: "A Shape base class, a derived Circle and a constructor chain",
+    language: "cpp",
+    code: `#include <iostream>
+using namespace std;
+
+class Shape {
+public:
+    string name;
+
+    Shape(string n) {
+        name = n;
+        cout << "shape created: " << name << endl;
+    }
+
+    double area() {
+        return 0.0;
+    }
+};
+
+class Square : public Shape {
+public:
+    double side;
+
+    Square(double s) : Shape("square") {
+        side = s;
+    }
+
+    double area() {
+        return side * side;
+    }
+};
+
+int main() {
+    Square sq(3.0);
+    cout << "side: " << sq.side << endl;
+    cout << "area: " << sq.area() << endl;
+
+    sq.side = 5.0;
+    cout << "new area: " << sq.area() << endl;
+    cout << "name: " << sq.name << endl;
+    return 0;
+}`,
+  },
+  {
     id: "js-binary-search",
     name: "Binary Search",
     description: "Halve the search space each step — O(log n) thinking in action",
@@ -452,6 +535,66 @@ app.appendChild(list);
 document.body.appendChild(app);
 console.log("appended: " + app.id);
 console.log("children: " + document.body.children.length);`,
+  },
+  {
+    id: "js-dom-advanced",
+    name: "DOM Advanced (styles, dataset, events)",
+    description: "Inline styles, dataset, classList, insertBefore, cloneNode and event dispatch — all in the DOM tab",
+    language: "javascript",
+    code: `// Advanced virtual DOM: styles, dataset, classes, surgery + events
+let card = document.createElement("div");
+card.id = "card";
+card.className = "panel";
+card.style.color = "teal";
+card.style.padding = "12px";
+card.dataset.kind = "widget";
+card.dataset.priority = "2";
+
+let first = document.createElement("p");
+first.textContent = "first paragraph";
+card.appendChild(first);
+
+// insertBefore: add a header in front of the paragraph
+let head = document.createElement("h2");
+head.textContent = "Header";
+card.insertBefore(head, first);
+
+// cloneNode + append: duplicate the paragraph
+let copy = first.cloneNode(true);
+copy.textContent = "cloned paragraph";
+card.appendChild(copy);
+
+// fragment: build two items off-tree, then splice them in
+let frag = document.createDocumentFragment();
+let b1 = document.createElement("li");
+b1.textContent = "item A";
+let b2 = document.createElement("li");
+b2.textContent = "item B";
+frag.appendChild(b1);
+frag.appendChild(b2);
+card.appendChild(frag);
+
+// attach the card first so events can bubble up to document.body
+document.body.appendChild(card);
+
+// events: register handlers, then fire one
+let clicks = 0;
+card.addEventListener("click", function () {
+  clicks = clicks + 1;
+  console.log("click handler fired, total: " + clicks);
+});
+document.body.addEventListener("click", function () {
+  console.log("document also saw the click (bubbling)");
+});
+card.click();
+
+card.classList.toggle("highlighted");
+card.classList.replace("panel", "card");
+
+document.body.appendChild(card);
+console.log("dataset.kind: " + card.dataset.kind);
+console.log("classes: " + card.className);
+console.log("children: " + card.children.length);`,
   },
   {
     id: "js-matrix-multiply",
