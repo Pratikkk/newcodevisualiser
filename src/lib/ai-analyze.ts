@@ -7,6 +7,7 @@
 
 import ZAI from "z-ai-web-dev-sdk";
 import JSON5 from "json5";
+import type { AiEdge, AiNode, AiStep, AiTraceJson } from "@/lib/ai-trace";
 
 export const AI_LANGUAGES: Record<string, string> = {
   python: "Python",
@@ -17,16 +18,18 @@ export const AI_LANGUAGES: Record<string, string> = {
 };
 
 const SYSTEM_PROMPT = `You are a deterministic code simulator that converts a program into a machine-readable visualization trace, like a debugger stepping through every statement. You simulate the program EXACTLY — never guess or invent behavior.
-Respond with ONLY one valid JSON object (no markdown fences, no commentary) with this exact shape:
+Respond with ONLY one valid JSON object (no markdown fences, no commentary) with this exact shape — IMPORTANT: put the "steps" array FIRST, "nodes" second and "edges" LAST, so that if the response is ever cut short the steps are already complete:
 {
+  "steps": [{"nodeId":"n2","desc":"sum = 0","line":2,"vars":[{"name":"sum","value":"0","scope":"global"}],"output":"5"}],
   "nodes": [{"id":"n1","kind":"start","label":"START","line":1,"col":0,"row":0,"section":"main"}],
-  "edges": [{"id":"e1","from":"n1","to":"n2","kind":"main"}],
-  "steps": [{"nodeId":"n2","desc":"sum = 0","line":2,"vars":[{"name":"sum","value":"0","scope":"global"}],"output":"5"}]
+  "edges": [{"id":"e1","from":"n1","to":"n2","kind":"main"}]
 }
 
 NODE RULES:
 - kind is one of: start, end, process, decision, io, return, break, continue, join.
 - Layout grid: col 0 is the main vertical column; loop bodies and if branches go at col+1; nested structures at col+2; row increments by 1 per level.
+- NODES ARE STATIC PROGRAM STRUCTURE: exactly ONE node per source statement. NEVER create one node per loop iteration or per recursive call — a loop body appears once no matter how many times it executes, and a recursive function's body appears once in its own section. Execution count belongs in "steps", never in "nodes".
+- A typical program needs 10-25 nodes. HARD LIMIT: max 25 nodes total across all sections. Exceeding this truncates the whole response and destroys the trace.
 - The main section "main" has a "start" node (label START) and an "end" node (label END).
 - For a for loop: one process node for the init, one decision node for the condition, one process node for the update, plus body nodes. Back edges from body/update to the condition use kind "loop".
 - decision nodes get two outgoing edges: kind "main" with label "true", and kind "false" with label "false".
@@ -44,8 +47,10 @@ STEPS RULES:
 - Simulate execution in order. Each step references a node and describes what happens: e.g. "sum = sum + 2 -> 5" or "i < 3 -> true".
 - "vars" lists ONLY the variables whose value CHANGED at this step (a variable that was just assigned or modified). Numbers as plain digits, strings quoted, arrays like [5, 1, 4], booleans true/false. scope is "global" or the function name. On the first step inside a function body, include its parameters. To remove a variable whose scope has ended, include it with value "__del__". If nothing changed, use [].
 - "output" (string) appears ONLY on the step that prints, containing exactly the printed line. One print statement = exactly one output string on one step. Multi-argument printers (fmt.Println("steps:", steps), System.out.println("a = " + a), cout << "a: " << a) produce a single line like "steps: 8" with the exact separators and spacing that language emits — never split one printed line across steps.
+- EVERY printing statement's step MUST end up with SOME "output" text attached somewhere on its line — omitting output entirely is the worst outcome. When unsure whether a statement ends the line, attach the printed fragment as its output anyway.
 - Include one step per statement execution, including each condition check of every loop iteration.
-- HARD LIMIT: max 60 steps. If the program needs more, stop at 60, and append one final step at the END node whose desc starts with "(trace truncated at 60 steps; program continues)".
+- HARD LIMIT: max 35 steps AND the whole response must finish generating — a response that is cut off mid-JSON is worthless. If the program needs more than 35 steps, stop at 35, and append one final step at the END node whose desc starts with "(trace truncated at 35 steps; program continues)".
+- COMPACTNESS IS CRITICAL: keep "desc" and "label" short (max ~25 chars), "vars" entries minimal, and the WHOLE JSON response under 10 KB. Long responses hit the output limit and get truncated mid-stream — prefer fewer, shorter fields over verbose ones.
 - Output the JSON compactly, with no extra whitespace.
 - CRITICAL JSON RULE: never put a raw double-quote character (") inside a JSON string value. If desc, label or output text needs to show code that contains quotes (cout << x << " ", print("hi")), replace those inner quotes with single quotes or drop them — write cout << x << ' ' and print('hi') instead. Break this rule and the whole response fails to parse.
 - If the code has a syntax error you cannot simulate, respond with: {"nodes":[],"edges":[],"steps":[],"error":{"message":"<brief error>","line":N}}`;
@@ -72,14 +77,14 @@ export const LANGUAGE_ADDENDA: Record<string, string> = {
   - structs and classes: a class/struct with fields and methods — when a method runs, list its object's fields in "vars" with scope = the object name (e.g. name "balance", scope "acct"). Constructors count as one step. Prefer plain field names over mangled paths.
   - references (int& r = x) and pointers (int* p = &x): list the ALIASED variable it reads like "*p (= x) -> 5"; after writes through the pointer/reference, update the pointed-to variable's value in vars.
   - functions with reference parameters (vector<int>& v, int& out) — reflect mutations of caller state; pass-by-value params only live in the function's scope.
-  - recursion (factorial, fibonacci, dfs) with the per-call frame in scope.
+  - recursion (factorial, fibonacci, dfs) with the per-call frame in scope. For recursion the flowchart keeps ONLY the static statements of the function (one small section); the "steps" list each call — NEVER unroll recursive calls into extra nodes.
   - do-while loops, ternary operators, switch/case (each case check is a decision), goto NOT supported.
   - const/static members, default parameters, function overloading — pick the overload the real compiler would.
 - cout/cin formatting: reproduce EXACTLY what the real iostream emits:
   - "cout << a << " " << b << endl" is one step with one output string like "3 4".
   - fixed/setprecision(n) rounds decimals like C++ does; default cout prints at most 6 significant digits (e.g. 3.14159 -> "3.14159", 2.5 -> "2.5", 10.0 -> "10").
   - endl and "\\n" both produce a new line; never merge two cout statements into one output line.
-  - A cout WITHOUT endl or "\\n" does NOT end the line: its text stays on the current output line. Do not emit "output" on each such step — instead attach ONE output string containing the complete accumulated line (exact separators/spacing the real run produces) to the LAST step that printed on that line (or to the step that later ends the line). Example: for (int i=0;i<5;i++) cout << a[i] << " "; emits ONE output line "6 7 9 10 12 " attached to the loop's last printing step — NOT five separate lines "6", "7", "9", "10", "12".
+  - A cout WITHOUT endl or "\\n" does NOT end the line: its text stays on the current output line. Do not emit "output" on each such step — instead attach ONE output string containing the complete accumulated line (exact separators/spacing the real run produces) to the LAST step that printed on that line (or to the step that later ends the line). Example: for (int i=0;i<5;i++) cout << a[i] << " "; emits ONE output line "6 7 9 10 12 " attached to the loop's last printing step — NOT five separate lines "6", "7", "9", "10", "12". When a line is built from SEVERAL cout statements (e.g. cout << "Sorted: "; then a loop of cout << a[i] << " "; then cout << endl;), the single final output string must contain ALL fragments concatenated: "Sorted: 6 7 9 10 12 " — never only the first fragment.
 - Ignore #include/#define lines (no steps for them); the trace starts at main().
 - Integer division truncates toward zero (7 / 2 == 3); integer overflow is NOT simulated; uninitialized locals read as 0.`,
 };
@@ -141,7 +146,137 @@ export async function analyzeTraceAi(
     console.error("analyze parse failed. head:", raw.slice(0, 300), "| tail:", raw.slice(-300));
     throw new Error("AI returned malformed JSON. Please try again.");
   }
-  return { trace };
+  return { trace: salvagePartialTrace(trace, code) };
+}
+
+const SALVAGE_MAX_LABEL = 44;
+
+function lineSnippet(srcLines: string[], line: number | undefined): string {
+  const t = (line && line > 0 && srcLines[line - 1] ? srcLines[line - 1] : "").trim().replace(/\s+/g, " ");
+  if (!t) return "";
+  return t.length > SALVAGE_MAX_LABEL ? t.slice(0, SALVAGE_MAX_LABEL - 1) + "…" : t;
+}
+
+function indentCol(srcLines: string[], line: number | undefined): number {
+  const src = line && line > 0 && srcLines[line - 1] ? srcLines[line - 1] : "";
+  let n = 0;
+  for (const ch of src) {
+    if (ch === " ") n++;
+    else if (ch === "\t") n += 4;
+    else break;
+  }
+  return Math.min(6, Math.floor(n / 4));
+}
+
+/** Recover a usable trace from a PARTIAL AI response. The model is asked to
+ *  emit "steps" first, so when its output gets cut short the steps survive
+ *  but nodes/edges may be missing or truncated. In that case a rough flow
+ *  graph is rebuilt from the observed step sequence (same idea as the real
+ *  Python tracer's graph builder): one node per referenced statement, edges
+ *  from consecutive transitions (backward = loop), decision/io/return kinds
+ *  inferred from the step descriptions. A fully-paired trace passes through
+ *  untouched. */
+function salvagePartialTrace(trace: unknown, source: string): AiTraceJson {
+  const t = (trace ?? {}) as AiTraceJson;
+  if (t.error) return t;
+  const steps = Array.isArray(t.steps) ? t.steps : [];
+  const nodes = Array.isArray(t.nodes) ? t.nodes : [];
+  const edges = Array.isArray(t.edges) ? t.edges : [];
+  if (steps.length === 0 || (nodes.length > 0 && edges.length > 0)) return t;
+  if (nodes.length === 0 && steps.length === 0) return t;
+
+  const srcLines = source.split("\n");
+
+  // steps present, graph missing/incomplete → reconstruct it
+  const nodeMap = new Map<string, AiNode>();
+  const order: string[] = [];
+  const ensureNode = (id: string, step: AiStep): AiNode => {
+    const found = nodeMap.get(id);
+    if (found) return found;
+    const label = lineSnippet(srcLines, step.line) || step.desc.slice(0, SALVAGE_MAX_LABEL);
+    const node: AiNode = {
+      id,
+      kind: "process",
+      label,
+      line: step.line ?? 0,
+      col: indentCol(srcLines, step.line),
+      row: order.length,
+      section: "main",
+    };
+    nodeMap.set(id, node);
+    order.push(id);
+    return node;
+  };
+
+  for (const s of steps) {
+    if (typeof s?.nodeId !== "string" || !s.nodeId) continue;
+    ensureNode(s.nodeId, s);
+  }
+  if (nodeMap.size === 0) return t;
+
+  // kinds from step semantics
+  for (const s of steps) {
+    const node = nodeMap.get(s.nodeId);
+    if (!node) continue;
+    const desc = (s.desc ?? "").toLowerCase();
+    if (desc.startsWith("return")) node.kind = "return";
+    else if (/->\s*(true|false)/.test(desc) && node.kind === "process") node.kind = "decision";
+    else if (typeof s.output === "string" && s.output.length > 0 && node.kind === "process") node.kind = "io";
+  }
+  // first statement node is the entry, last transition ends at a synthetic END
+  const first = nodeMap.get(order[0]);
+  if (first && first.kind === "process") first.kind = "start";
+  const endNode: AiNode = { id: "__end__", kind: "end", label: "END", line: 0, col: 0, row: order.length, section: "main" };
+
+  // edges from consecutive step transitions
+  const edgeMap = new Map<string, AiEdge>();
+  const seq = steps.map((s) => s.nodeId).filter((id) => nodeMap.has(id));
+  const successors = new Map<string, string[]>();
+  for (let i = 0; i < seq.length - 1; i++) {
+    const a = seq[i];
+    const b = seq[i + 1];
+    if (a === b) continue;
+    const succ = successors.get(a);
+    if (succ) {
+      if (!succ.includes(b)) succ.push(b);
+    } else successors.set(a, [b]);
+    const key = `${a}->${b}`;
+    if (!edgeMap.has(key)) {
+      const backward = order.indexOf(b) <= order.indexOf(a);
+      edgeMap.set(key, { id: `e${edgeMap.size + 1}`, from: a, to: b, kind: backward ? "loop" : "main" });
+    }
+  }
+  if (seq.length > 0) {
+    edgeMap.set(`${seq[seq.length - 1]}->__end__`, {
+      id: `e${edgeMap.size + 1}`,
+      from: seq[seq.length - 1],
+      to: "__end__",
+      kind: "main",
+    });
+  }
+
+  // label decision edges true/false by first/second observed successor
+  for (const node of nodeMap.values()) {
+    if (node.kind !== "decision") continue;
+    const succ = successors.get(node.id) ?? [];
+    let branch = 0;
+    for (const s of succ) {
+      const e = edgeMap.get(`${node.id}->${s}`);
+      if (!e) continue;
+      branch++;
+      e.label = branch === 1 ? "true" : "false";
+      if (branch >= 2) {
+        e.kind = "false";
+        break;
+      }
+    }
+  }
+
+  return {
+    steps: steps.filter((s) => nodeMap.has(s.nodeId)),
+    nodes: [...nodeMap.values(), endNode],
+    edges: [...edgeMap.values()],
+  };
 }
 
 function parseTraceJson(jsonText: string): unknown {

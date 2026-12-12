@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { postJsonSafe } from "@/lib/safe-json-fetch";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -68,13 +69,12 @@ export function QuizPanel({ code, language, output, onComplete, onReview, onRevi
     setReviewQs(null);
     reportedRef.current = false;
     try {
-      const res = await fetch("/api/quiz", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, language, output }),
+      const { ok, data } = await postJsonSafe<{ error?: string; questions?: QuizQuestion[] }>("/api/quiz", {
+        code,
+        language,
+        output,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Request failed");
+      if (!ok) throw new Error(data.error || "Request failed");
       setQuestions(data.questions);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");

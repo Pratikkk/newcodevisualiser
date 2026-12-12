@@ -107,21 +107,15 @@ const normOut = (s: string) =>
     .replace(/\n+$/, "");
 
 /** An AI trace is usable only when it has both nodes and execution steps and
- *  no error object — anything else means the simulation attempt failed. When
- *  the real run produced output but the trace carries no output strings at
- *  all, the AI skipped the console entirely — also treated as unusable so it
- *  gets retried. */
-function traceUsable(t: unknown, realStdout: string): boolean {
+ *  no error object — anything else means the simulation attempt failed. A
+ *  trace whose steps carry NO output strings is still usable: the divergence
+ *  check below will flag it and the UI points the learner at the real stdout,
+ *  which beats throwing the whole (otherwise good) flowchart away. */
+function traceUsable(t: unknown, _realStdout: string): boolean {
   const tr = t as { nodes?: unknown; steps?: unknown; error?: unknown } | null;
   if (!tr || typeof tr !== "object" || tr.error) return false;
   if (!Array.isArray(tr.nodes) || tr.nodes.length === 0) return false;
   if (!Array.isArray(tr.steps) || tr.steps.length === 0) return false;
-  if (realStdout.trim().length > 0) {
-    const hasAnyOutput = (tr.steps as AiStepLite[]).some(
-      (s) => typeof s.output === "string" && s.output.length > 0,
-    );
-    if (!hasAnyOutput) return false;
-  }
   return true;
 }
 
@@ -188,9 +182,10 @@ const NATIVE_RUN_LIMITS = "-v 2097152 -t 8 -f 51200";
 // result. The AI trace therefore shares one dynamic budget measured from the
 // START of the request (compile + run time already spent is subtracted), so
 // the whole hybrid (cpp/java/go) response always lands well inside the
-// gateway's window at ~52 s worst case.
-const AI_TOTAL_BUDGET_MS = 52_000;
-const AI_ATTEMPT_CAP_MS = 50_000;
+// gateway's window. 45 s leaves real headroom for response transmission and
+// gateway bookkeeping on top of the worst-case AI wait.
+const AI_TOTAL_BUDGET_MS = 45_000;
+const AI_ATTEMPT_CAP_MS = 42_000;
 
 /** Reject if the promise has not settled within `ms`. The underlying request
  *  is abandoned rather than aborted (the SDK exposes no signal), which is
@@ -448,17 +443,20 @@ async function finishHybrid({
   };
 
   // build the AI step trace, grounded in the verified stdout. The AI can
-  // fail transiently (malformed JSON, empty response, a flowchart with no
-  // steps) even though the program compiled & ran fine — retry once before
-  // surfacing an error so the learner rarely has to press Visualize again.
-  // The attempts share one budget measured from the start of the REQUEST
-  // (see AI_TOTAL_BUDGET_MS) so a slow model can never push the response
-  // past the gateway's timeout, no matter how long compile + run took.
+  // fail transiently (malformed JSON, truncated response, a flowchart with
+  // no steps) even though the program compiled & ran fine. One single
+  // attempt is made (NOT parallel retries — measured evidence shows two
+  // concurrent generations get throttled and truncate, failing BOTH, while
+  // a lone generation almost always completes) with a cap measured from the
+  // start of the REQUEST (see AI_TOTAL_BUDGET_MS), so the whole hybrid
+  // response always lands well inside the gateway's timeout no matter how
+  // long compile + run took. When the attempt fails, the real run's output
+  // and exit code are still returned — the UI degrades gracefully instead
+  // of surfacing a JSON/gateway error.
+  const attemptMs = Math.min(AI_ATTEMPT_CAP_MS, AI_TOTAL_BUDGET_MS - (Date.now() - reqStart));
   let trace: unknown;
   let aiFailure = "AI trace failed";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const attemptMs = Math.min(AI_ATTEMPT_CAP_MS, AI_TOTAL_BUDGET_MS - (Date.now() - reqStart));
-    if (attemptMs < 8_000) break; // no time for another meaningful attempt
+  if (attemptMs >= 8_000) {
     try {
       // hand the AI the verified stdout so its inferred console lines match
       // the real run instead of drifting
@@ -466,9 +464,19 @@ async function finishHybrid({
       trace = attemptRes.trace;
       if (traceUsable(trace, run.stdout)) {
         aiFailure = null;
-        break;
+      } else {
+        const tr = trace as { nodes?: unknown[]; steps?: unknown[]; error?: unknown } | null;
+        console.error(
+          "AI trace unusable:",
+          JSON.stringify({
+            nodes: Array.isArray(tr?.nodes) ? tr.nodes.length : typeof tr?.nodes,
+            steps: Array.isArray(tr?.steps) ? tr.steps.length : typeof tr?.steps,
+            err: tr?.error ?? null,
+          }),
+        );
+        aiFailure = "the AI returned an incomplete trace";
+        trace = undefined;
       }
-      aiFailure = "the AI returned an incomplete trace";
     } catch (e) {
       aiFailure = e instanceof Error ? e.message : "AI trace failed";
       trace = undefined;

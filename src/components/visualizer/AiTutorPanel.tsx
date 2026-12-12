@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Sparkles, GraduationCap, Loader2, AlertCircle, Footprints, BookOpen } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import { postJsonSafe } from "@/lib/safe-json-fetch";
 
 interface VarSnapshot {
   name: string;
@@ -36,13 +37,19 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
     setLoading(mode);
     setError("");
     try {
-      const res = await fetch("/api/explain", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, code, language, stepDesc, stepIndex, totalSteps, nodeKind, nodeLabel, vars, output }),
+      const { ok, data } = await postJsonSafe<{ error?: string; explanation?: string }>("/api/explain", {
+        mode,
+        code,
+        language,
+        stepDesc,
+        stepIndex,
+        totalSteps,
+        nodeKind,
+        nodeLabel,
+        vars,
+        output,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Request failed");
+      if (!ok) throw new Error(data.error || "Request failed");
       if (mode === "overview") {
         setOverview(data.explanation);
         setStepExplain("");

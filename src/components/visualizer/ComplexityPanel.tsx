@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import { postJsonSafe } from "@/lib/safe-json-fetch";
 import { useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -121,21 +122,16 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
     setExplainError("");
     setExplanation("");
     try {
-      const res = await fetch("/api/complexity", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code,
-          language,
-          estimate: report.estimate,
-          basis: report.basis,
-          recursion: report.recursion,
-          maxLoopDepth: report.maxLoopDepth,
-          measured: report.measured,
-        }),
+      const { ok, data } = await postJsonSafe<{ explanation?: string; error?: string }>("/api/complexity", {
+        code,
+        language,
+        estimate: report.estimate,
+        basis: report.basis,
+        recursion: report.recursion,
+        maxLoopDepth: report.maxLoopDepth,
+        measured: report.measured,
       });
-      const data = (await res.json()) as { explanation?: string; error?: string };
-      if (!res.ok || !data.explanation) throw new Error(data.error ?? "Failed");
+      if (!ok || !data.explanation) throw new Error(data.error ?? "Failed");
       setExplanation(data.explanation);
     } catch (e) {
       setExplainError(e instanceof Error ? e.message : "Failed to generate explanation.");
