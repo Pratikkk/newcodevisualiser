@@ -25,8 +25,9 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { spawn } from "child_process";
-import { analyzeTraceAi, AI_LANGUAGES } from "@/lib/ai-analyze";
+import { AI_LANGUAGES } from "@/lib/ai-analyze";
 import { buildTraceFromRealRun, RawTraceDoc } from "@/lib/trace-graph";
+import { createAiTraceJob } from "@/lib/ai-jobs";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -106,23 +107,6 @@ const normOut = (s: string) =>
     .join("\n")
     .replace(/\n+$/, "");
 
-/** An AI trace is usable only when it has both nodes and execution steps and
- *  no error object — anything else means the simulation attempt failed. A
- *  trace whose steps carry NO output strings is still usable: the divergence
- *  check below will flag it and the UI points the learner at the real stdout,
- *  which beats throwing the whole (otherwise good) flowchart away. */
-function traceUsable(t: unknown, _realStdout: string): boolean {
-  const tr = t as { nodes?: unknown; steps?: unknown; error?: unknown } | null;
-  if (!tr || typeof tr !== "object" || tr.error) return false;
-  if (!Array.isArray(tr.nodes) || tr.nodes.length === 0) return false;
-  if (!Array.isArray(tr.steps) || tr.steps.length === 0) return false;
-  return true;
-}
-
-interface AiStepLite {
-  output?: string;
-}
-
 async function versionOf(cmd: string, args: string[]): Promise<string | null> {
   try {
     const r = await runCmd(cmd, args, { cwd: os.tmpdir(), timeoutMs: 8000 });
@@ -176,31 +160,8 @@ function detectRuntimes(): Promise<Runtimes> {
 const PY_LIMITS = "-v 2097152 -t 10 -f 51200";
 const NATIVE_RUN_LIMITS = "-v 2097152 -t 8 -f 51200";
 
-// The preview gateway in front of this server gives up after roughly 60 s and
-// answers with an HTML error page; a browser that then calls res.json() gets
-// the cryptic "Unexpected token '<' … is not valid JSON" instead of a real
-// result. The AI trace therefore shares one dynamic budget measured from the
-// START of the request (compile + run time already spent is subtracted), so
-// the whole hybrid (cpp/java/go) response always lands well inside the
-// gateway's window. 45 s leaves real headroom for response transmission and
-// gateway bookkeeping on top of the worst-case AI wait.
-const AI_TOTAL_BUDGET_MS = 45_000;
-const AI_ATTEMPT_CAP_MS = 42_000;
-
-/** Reject if the promise has not settled within `ms`. The underlying request
- *  is abandoned rather than aborted (the SDK exposes no signal), which is
- *  fine — its result is simply no longer used. */
-function raceTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms);
-  });
-  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
-}
-
 export async function POST(req: NextRequest) {
   let tmp: string | null = null;
-  const reqStart = Date.now();
   try {
     const body = (await req.json()) as { code?: string; language?: string };
     const lang = body?.language ?? "";
@@ -306,7 +267,7 @@ export async function POST(req: NextRequest) {
         });
       }
       const run = await sandbox(tmp, "./main", 12_000, NATIVE_RUN_LIMITS);
-      return finishHybrid({ lang, code, runtimes, run, tmp, reqStart });
+      return finishHybrid({ lang, code, runtimes, run });
     }
 
     // ----------------------------------------------------- java: hybrid ---
@@ -338,7 +299,7 @@ export async function POST(req: NextRequest) {
           stderr: run.stderr,
         });
       }
-      return finishHybrid({ lang, code, runtimes, run, tmp, reqStart });
+      return finishHybrid({ lang, code, runtimes, run });
     }
 
     // ------------------------------------------------------ go: hybrid ---
@@ -387,7 +348,7 @@ export async function POST(req: NextRequest) {
         });
       }
       const run = await sandbox(tmp, "./main", 12_000, "-t 10 -f 51200");
-      return finishHybrid({ lang, code, runtimes, run, tmp, reqStart });
+      return finishHybrid({ lang, code, runtimes, run });
     }
 
     // ------------------------------------------------ ruby: unavailable ---
@@ -409,22 +370,23 @@ export async function POST(req: NextRequest) {
   }
 }
 
-/** Shared tail for cpp/java: real run done → fetch AI-inferred steps and
- * verify them against the real stdout. */
+/** Shared tail for cpp/java/go: the real run is done, so reply immediately
+ *  with its verified result plus a jobId for the background AI step trace
+ *  (built in src/lib/ai-jobs.ts; the client polls /api/trace-ai). Splitting
+ *  the AI generation out of this request means every HTTP round-trip is
+ *  short — recursion-heavy programs need 25–60 s of AI time, which sits
+ *  right on the preview gateway's ~60 s window and previously destroyed the
+ *  whole response ("Unexpected token '<'" / lost traces). */
 async function finishHybrid({
   lang,
   code,
   runtimes,
   run,
-  tmp,
-  reqStart,
 }: {
   lang: string;
   code: string;
   runtimes: Runtimes;
   run: RunResult;
-  tmp: string;
-  reqStart: number;
 }) {
   const runtimeLabel =
     lang === "cpp"
@@ -442,97 +404,18 @@ async function finishHybrid({
     timedOut: run.timedOut,
   };
 
-  // build the AI step trace, grounded in the verified stdout. The AI can
-  // fail transiently (malformed JSON, truncated response, a flowchart with
-  // no steps) even though the program compiled & ran fine. One single
-  // attempt is made (NOT parallel retries — measured evidence shows two
-  // concurrent generations get throttled and truncate, failing BOTH, while
-  // a lone generation almost always completes) with a cap measured from the
-  // start of the REQUEST (see AI_TOTAL_BUDGET_MS), so the whole hybrid
-  // response always lands well inside the gateway's timeout no matter how
-  // long compile + run took. When the attempt fails, the real run's output
-  // and exit code are still returned — the UI degrades gracefully instead
-  // of surfacing a JSON/gateway error.
-  const attemptMs = Math.min(AI_ATTEMPT_CAP_MS, AI_TOTAL_BUDGET_MS - (Date.now() - reqStart));
-  let trace: unknown;
-  let aiFailure = "AI trace failed";
-  if (attemptMs >= 8_000) {
-    try {
-      // hand the AI the verified stdout so its inferred console lines match
-      // the real run instead of drifting
-      const attemptRes = await raceTimeout(analyzeTraceAi(code, lang, run.stdout), attemptMs, "AI trace");
-      trace = attemptRes.trace;
-      if (traceUsable(trace, run.stdout)) {
-        aiFailure = null;
-      } else {
-        const tr = trace as { nodes?: unknown[]; steps?: unknown[]; error?: unknown } | null;
-        console.error(
-          "AI trace unusable:",
-          JSON.stringify({
-            nodes: Array.isArray(tr?.nodes) ? tr.nodes.length : typeof tr?.nodes,
-            steps: Array.isArray(tr?.steps) ? tr.steps.length : typeof tr?.steps,
-            err: tr?.error ?? null,
-          }),
-        );
-        aiFailure = "the AI returned an incomplete trace";
-        trace = undefined;
-      }
-    } catch (e) {
-      aiFailure = e instanceof Error ? e.message : "AI trace failed";
-      trace = undefined;
-    }
-  }
-  if (!traceUsable(trace, run.stdout)) {
-    // real run succeeded but the AI trace could not be built — still return
-    // the real output
-    return NextResponse.json({
-      ...base,
-      trace: null,
-      aiError: aiFailure,
-      limitations: [
-        "The program genuinely compiled and ran in a sandbox; its console output and exit code are real.",
-        "The AI failed to build a step-by-step trace for this program, so only the real output is available.",
-      ],
-    });
-  }
-
-  // divergence check: compare AI-inferred console output with the real stdout
-  const aiOut = ((trace as { steps?: AiStepLite[] })?.steps ?? [])
-    .map((s) => s.output)
-    .filter((o): o is string => typeof o === "string" && o.length > 0)
-    .join("\n");
-  // divergence check: compare AI-inferred console output with the real stdout.
-  // Faithful traces split real output lines differently depending on print
-  // style — endl-style prints produce one inferred output per real line,
-  // while cout WITHOUT endl accumulates (partial text per printing step, or
-  // one fragment per cout call). Comparing whitespace-collapsed TOKEN
-  // sequences is robust to all of those line-splitting variants while still
-  // catching wrong values, missing lines and invented output.
-  const tokens = (s: string) => s.split(/\s+/).filter((t) => t.length > 0);
-  const realTokStr = tokens(run.stdout).join(" ");
-  const aiTokens = tokens(aiOut);
-  const realTokens = tokens(run.stdout);
-  // a single inferred output that reproduces the entire real stdout (the
-  // accumulated final line of an accumulating cout loop) also counts as a
-  // faithful trace — the AI sometimes emits both the partial fragments and
-  // the complete line, which would double-count tokens across steps
-  const wholeLineMatch = ((trace as { steps?: AiStepLite[] })?.steps ?? []).some(
-    (s) => s.output && tokens(s.output).join(" ") === realTokStr,
-  );
-  const diverged =
-    !wholeLineMatch &&
-    (aiTokens.length !== realTokens.length ||
-      aiTokens.some((t, i) => t !== realTokens[i]));
+  // The AI step trace is built in the background (the AI can take 25–60 s
+  // for recursion-heavy programs) and polled by the client via /api/trace-ai.
+  // Hand the job the verified stdout so the inferred console lines match the
+  // real run instead of drifting.
+  const traceJobId = createAiTraceJob({ code, language: lang, stdout: run.stdout });
 
   return NextResponse.json({
     ...base,
-    trace,
-    diverged,
+    traceJobId,
     limitations: [
       "The program genuinely compiled and ran in a sandbox; its console output and exit code are real.",
-      diverged
-        ? "The AI-inferred output DIVERGED from the real run — trust the real stdout shown in the Output tab."
-        : "The AI-inferred step trace matched the real run's stdout.",
+      "The step-by-step flowchart is built by the AI analyzer in the background — the page fetches it automatically once it is ready.",
       "Step-by-step variable values and the flowchart are inferred, not instrumented — they may deviate from exact language semantics.",
     ],
   });

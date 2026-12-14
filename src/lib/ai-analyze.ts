@@ -49,6 +49,7 @@ STEPS RULES:
 - "output" (string) appears ONLY on the step that prints, containing exactly the printed line. One print statement = exactly one output string on one step. Multi-argument printers (fmt.Println("steps:", steps), System.out.println("a = " + a), cout << "a: " << a) produce a single line like "steps: 8" with the exact separators and spacing that language emits — never split one printed line across steps.
 - EVERY printing statement's step MUST end up with SOME "output" text attached somewhere on its line — omitting output entirely is the worst outcome. When unsure whether a statement ends the line, attach the printed fragment as its output anyway.
 - Include one step per statement execution, including each condition check of every loop iteration.
+- RECURSION BUDGET: for a recursive function, simulate at most its first 3 calls; after the 3rd call append ONE step whose desc starts with "(recursion truncated)" at the return, then continue with the top-level statements that follow the call site. A recursive program must NEVER exceed 35 steps — truncate the recursion first. Never unroll dozens of recursive calls into steps.
 - HARD LIMIT: max 35 steps AND the whole response must finish generating — a response that is cut off mid-JSON is worthless. If the program needs more than 35 steps, stop at 35, and append one final step at the END node whose desc starts with "(trace truncated at 35 steps; program continues)".
 - COMPACTNESS IS CRITICAL: keep "desc" and "label" short (max ~25 chars), "vars" entries minimal, and the WHOLE JSON response under 10 KB. Long responses hit the output limit and get truncated mid-stream — prefer fewer, shorter fields over verbose ones.
 - Output the JSON compactly, with no extra whitespace.
@@ -77,7 +78,7 @@ export const LANGUAGE_ADDENDA: Record<string, string> = {
   - structs and classes: a class/struct with fields and methods — when a method runs, list its object's fields in "vars" with scope = the object name (e.g. name "balance", scope "acct"). Constructors count as one step. Prefer plain field names over mangled paths.
   - references (int& r = x) and pointers (int* p = &x): list the ALIASED variable it reads like "*p (= x) -> 5"; after writes through the pointer/reference, update the pointed-to variable's value in vars.
   - functions with reference parameters (vector<int>& v, int& out) — reflect mutations of caller state; pass-by-value params only live in the function's scope.
-  - recursion (factorial, fibonacci, dfs) with the per-call frame in scope. For recursion the flowchart keeps ONLY the static statements of the function (one small section); the "steps" list each call — NEVER unroll recursive calls into extra nodes.
+  - recursion (factorial, fibonacci, dfs) with the per-call frame in scope. For recursion the flowchart keeps ONLY the static statements of the function (one small section); the "steps" list each call but only the FIRST 3 calls (then one "(recursion truncated)" step) — NEVER unroll recursive calls into extra nodes.
   - do-while loops, ternary operators, switch/case (each case check is a decision), goto NOT supported.
   - const/static members, default parameters, function overloading — pick the overload the real compiler would.
 - cout/cin formatting: reproduce EXACTLY what the real iostream emits:
@@ -146,10 +147,41 @@ export async function analyzeTraceAi(
     console.error("analyze parse failed. head:", raw.slice(0, 300), "| tail:", raw.slice(-300));
     throw new Error("AI returned malformed JSON. Please try again.");
   }
-  return { trace: salvagePartialTrace(trace, code) };
+  return { trace: clampOversizedTrace(salvagePartialTrace(trace, code), code) };
 }
 
 const SALVAGE_MAX_LABEL = 44;
+
+/** A step trace longer than this (or a node graph bigger than this) means the
+ *  model unrolled a long-running program (big loops, heavy recursion) into
+ *  far more statements than the trace format supports — those oversized
+ *  traces render as hundred-node flowcharts, take ~a minute to generate and
+ *  are usually cut mid-execution anyway. They are deterministically clamped:
+ *  keep the first N observed steps, mark the cut, and rebuild a compact flow
+ *  graph from the surviving steps. */
+const CLAMP_MAX_STEPS = 40;
+const CLAMP_MAX_NODES = 30;
+
+/** Deterministic clamp for oversized traces: truncate the steps, mark the
+ *  cut and rebuild the graph from the surviving steps. Compliant traces pass
+ *  through untouched. */
+function clampOversizedTrace(trace: unknown, source: string): AiTraceJson {
+  const t = (trace ?? {}) as AiTraceJson;
+  if (t.error) return t;
+  const steps = Array.isArray(t.steps) ? t.steps : [];
+  const nodes = Array.isArray(t.nodes) ? t.nodes : [];
+  if (steps.length === 0) return t;
+  if (steps.length <= CLAMP_MAX_STEPS && nodes.length <= CLAMP_MAX_NODES) return t;
+  const cut = steps.slice(0, CLAMP_MAX_STEPS);
+  const last = cut[cut.length - 1];
+  cut.push({
+    nodeId: "__truncated__",
+    desc: "(trace truncated; program continues)",
+    line: last?.line ?? 0,
+    vars: [],
+  });
+  return rebuildGraphFromSteps(cut, source);
+}
 
 function lineSnippet(srcLines: string[], line: number | undefined): string {
   const t = (line && line > 0 && srcLines[line - 1] ? srcLines[line - 1] : "").trim().replace(/\s+/g, " ");
@@ -172,9 +204,7 @@ function indentCol(srcLines: string[], line: number | undefined): number {
  *  emit "steps" first, so when its output gets cut short the steps survive
  *  but nodes/edges may be missing or truncated. In that case a rough flow
  *  graph is rebuilt from the observed step sequence (same idea as the real
- *  Python tracer's graph builder): one node per referenced statement, edges
- *  from consecutive transitions (backward = loop), decision/io/return kinds
- *  inferred from the step descriptions. A fully-paired trace passes through
+ *  Python tracer's graph builder). A fully-paired trace passes through
  *  untouched. */
 function salvagePartialTrace(trace: unknown, source: string): AiTraceJson {
   const t = (trace ?? {}) as AiTraceJson;
@@ -184,10 +214,17 @@ function salvagePartialTrace(trace: unknown, source: string): AiTraceJson {
   const edges = Array.isArray(t.edges) ? t.edges : [];
   if (steps.length === 0 || (nodes.length > 0 && edges.length > 0)) return t;
   if (nodes.length === 0 && steps.length === 0) return t;
+  return rebuildGraphFromSteps(steps, source);
+}
 
+/** Build a flow graph (nodes + edges) purely from an observed step sequence:
+ *  one node per referenced statement, edges from consecutive transitions
+ *  (backward = loop), decision/io/return kinds inferred from the step
+ *  descriptions, plus a synthetic END node after the last step. Used by the
+ *  partial-response salvage path and the oversized-trace clamp. */
+function rebuildGraphFromSteps(steps: AiStep[], source: string): AiTraceJson {
   const srcLines = source.split("\n");
 
-  // steps present, graph missing/incomplete → reconstruct it
   const nodeMap = new Map<string, AiNode>();
   const order: string[] = [];
   const ensureNode = (id: string, step: AiStep): AiNode => {
@@ -212,7 +249,7 @@ function salvagePartialTrace(trace: unknown, source: string): AiTraceJson {
     if (typeof s?.nodeId !== "string" || !s.nodeId) continue;
     ensureNode(s.nodeId, s);
   }
-  if (nodeMap.size === 0) return t;
+  if (nodeMap.size === 0) return {};
 
   // kinds from step semantics
   for (const s of steps) {

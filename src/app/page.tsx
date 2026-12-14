@@ -333,6 +333,45 @@ interface SandboxReply {
   truncated?: boolean;
   trace?: unknown;
   aiError?: string;
+  /** Hybrid languages (C++/Java/Go): the AI step trace is built in the
+   *  background; poll /api/trace-ai?id=… until it settles. */
+  traceJobId?: string;
+}
+
+/** Settled snapshot of an AI trace job, as polled from GET /api/trace-ai. */
+interface AiTraceJobReply {
+  status: "pending" | "done" | "error" | "missing";
+  trace?: unknown;
+  diverged?: boolean;
+  aiError?: string;
+}
+
+/** Poll a background AI trace job until it settles. Every poll is a short
+ *  GET, so the preview gateway's ~60 s window is never at risk no matter how
+ *  long the AI generation actually takes (recursion-heavy programs need
+ *  25–60 s — impossible to fit in a single request). A transient poll
+ *  failure (hiccup, HTML error page from a proxy) is retried — only the job
+ *  lifecycle itself or the overall deadline end the loop. */
+async function pollAiTraceJob(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<AiTraceJobReply> {
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    await new Promise((r) => setTimeout(r, 2_500));
+    try {
+      const res = await fetch(`/api/trace-ai?id=${encodeURIComponent(jobId)}`, { signal });
+      const data = (await res.json()) as AiTraceJobReply | null;
+      if (data && (data.status === "done" || data.status === "error" || data.status === "missing")) {
+        return data;
+      }
+    } catch (e) {
+      // aborted — propagate; any other poll hiccup just delays the next try
+      if (e instanceof DOMException && e.name === "AbortError") throw e;
+    }
+  }
+  return { status: "error", aiError: "AI trace timed out" };
 }
 
 /** POST JSON and parse the reply defensively. When a sandbox request outlives
@@ -562,9 +601,22 @@ export default function Home() {
     });
   }, []);
 
+  /** Map a background AI trace failure to a learner-appropriate message. */
+  const aiTraceFailureMessage = useCallback((raw: string, ranOk: boolean): string => {
+    return /401|403|token|auth/i.test(raw)
+      ? "The program compiled and ran successfully, but the AI step-trace service is temporarily unavailable, so the flowchart could not be built. Press Retry in a moment, or switch to JavaScript / Python / Ruby (they trace without AI) while it recovers."
+      : /timeout/i.test(raw) && ranOk
+        ? "Your program compiled and ran successfully — its real output is in the Output tab. Building the step trace took longer than the server's time budget, so it was cut off. Press Retry to try again."
+        : /network|fetch|timeout/i.test(raw)
+          ? "The AI step-trace service could not be reached. Press Retry to try building the flowchart again."
+          : ranOk
+            ? `Your program compiled and ran successfully — its real output is in the Output tab. Only the AI step-trace failed (${raw}). Press Retry to try building the flowchart again.`
+            : raw || "The runtime executed the program, but no step trace was produced";
+  }, []);
+
   /** C++ / Java / Go: real compile + run in the sandboxed server runtime
-   * (step traces are AI-inferred there and verified against real output);
-   * the same endpoint doubles as the Python fallback if Pyodide cannot load. */
+   *  (step traces are AI-inferred there and verified against real output);
+   *  the same endpoint doubles as the Python fallback if Pyodide cannot load. */
   const runServerSandbox = useCallback(
     async (src: string, lang: string, signal?: AbortSignal) => {
       const { ok, data } = await postSandboxJson("/api/execute", { code: src, language: lang }, signal);
@@ -592,6 +644,53 @@ export default function Home() {
         if (!ok) {
           throw new Error(typeof data.error === "string" ? data.error : "Execution failed");
         }
+        const ranOk = String(data.runtime || "").includes("(compiled + ran)");
+        if (data.traceJobId && !data.trace) {
+          // hybrid mode: the real output is already verified — show it right
+          // away so the learner is not left waiting on the AI; the step trace
+          // is built in the background and polled — each poll is a short GET,
+          // so slow recursion-heavy traces never hit the gateway's window
+          setExecInfo({
+            mode: data.mode === "hybrid" ? "hybrid" : "real",
+            language: lang,
+            runtime: data.runtime,
+            limitations: data.limitations,
+            stdout: data.stdout ?? "",
+            timedOut: !!data.timedOut,
+            truncated: !!data.truncated,
+          });
+          setWasmStatus("Building the step-by-step flowchart (AI) — this can take up to a minute…");
+          const job = await pollAiTraceJob(data.traceJobId, signal);
+          if (job.status === "missing") {
+            throw new Error(
+              ranOk
+                ? "Your program compiled and ran successfully — its real output is in the Output tab. The AI step-trace job expired before it was fetched. Press Retry to build the flowchart again."
+                : "The AI step-trace job could not be found. Press Retry.",
+            );
+          }
+          if (job.status === "error" || !job.trace) {
+            // execInfo stays as set above: the real output remains visible
+            // while the flowchart could not be built
+            throw new Error(aiTraceFailureMessage(String(job.aiError || ""), ranOk));
+          }
+          setExecInfo({
+            mode: data.mode === "hybrid" ? "hybrid" : "real",
+            language: lang,
+            runtime: data.runtime,
+            limitations: [
+              ...(data.limitations ?? []),
+              job.diverged
+                ? "The AI-inferred output DIVERGED from the real run — trust the real stdout shown in the Output tab."
+                : "The AI-inferred step trace matched the real run's stdout.",
+            ],
+            diverged: !!job.diverged,
+            stdout: data.stdout ?? "",
+            timedOut: !!data.timedOut,
+            truncated: !!data.truncated,
+          });
+          setResult(aiTraceToResult(job.trace));
+          return;
+        }
         setExecInfo({
           mode: data.mode === "hybrid" ? "hybrid" : "real",
           language: lang,
@@ -610,22 +709,11 @@ export default function Home() {
           // useless to a learner, so explain what actually happened and what
           // a retry will do
           const raw = String(data.aiError || "");
-          const ranOk = String(data.runtime || "").includes("(compiled + ran)");
-          throw new Error(
-            /401|403|token|auth/i.test(raw)
-              ? "The program compiled and ran successfully, but the AI step-trace service is temporarily unavailable, so the flowchart could not be built. Press Retry in a moment, or switch to JavaScript / Python / Ruby (they trace without AI) while it recovers."
-              : /timeout/i.test(raw) && ranOk
-                ? "Your program compiled and ran successfully — its real output is in the Output tab. Building the step trace took longer than the server's time budget, so it was cut off to keep the request from failing outright. Press Retry to try again."
-                : /network|fetch|timeout/i.test(raw)
-                  ? "The AI step-trace service could not be reached. Press Retry to try building the flowchart again."
-                  : ranOk
-                    ? `Your program compiled and ran successfully — its real output is in the Output tab. Only the AI step-trace failed (${raw}). Press Retry to try building the flowchart again.`
-                    : data.aiError || "The runtime executed the program, but no step trace was produced",
-          );
+          throw new Error(aiTraceFailureMessage(raw, ranOk));
         }
       }
     },
-    [],
+    [aiTraceFailureMessage],
   );
 
   const visualize = useCallback(async (src: string, lang: string) => {
