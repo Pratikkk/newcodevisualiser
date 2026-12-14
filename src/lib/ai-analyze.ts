@@ -318,7 +318,19 @@ function rebuildGraphFromSteps(steps: AiStep[], source: string): AiTraceJson {
 
 function parseTraceJson(jsonText: string): unknown {
   const pyFixed = fixPythonLiterals(jsonText);
-  const candidates: string[] = [jsonText, pyFixed, jsonText.replace(/,\s*([}\]])/g, "$1"), pyFixed.replace(/,\s*([}\]])/g, "$1")];
+  // Unescaped inner quotes poison EVERY parse strategy — JSON, JSON5 and the
+  // bracket-closing repair below all depend on correct string boundaries —
+  // so a quote-repaired variant is tried alongside the raw text.
+  const qFixed = fixInnerQuotes(jsonText);
+  const qPyFixed = fixInnerQuotes(pyFixed);
+  const candidates: string[] = [
+    jsonText,
+    pyFixed,
+    qFixed,
+    qPyFixed,
+    jsonText.replace(/,\s*([}\]])/g, "$1"),
+    qFixed.replace(/,\s*([}\]])/g, "$1"),
+  ];
   for (const c of candidates) {
     try {
       return JSON.parse(c);
@@ -337,9 +349,12 @@ function parseTraceJson(jsonText: string): unknown {
   }
   for (let m = marks.length - 1; m >= Math.max(0, marks.length - 12); m--) {
     const cut = jsonText.slice(0, marks[m] + 1).replace(/,\s*$/, "");
-    const closed = closeJson(cut);
+    // quote-fix BEFORE the bracket analysis — closeJson tracks string
+    // boundaries itself, so unescaped inner quotes would corrupt its stack
+    const closedQ = closeJson(fixInnerQuotes(cut));
+    const closed = closedQ ?? closeJson(cut);
     if (closed) {
-      for (const attempt of [closed, fixPythonLiterals(closed)]) {
+      for (const attempt of [closed, fixPythonLiterals(closed), fixInnerQuotes(closed), fixInnerQuotes(fixPythonLiterals(closed))]) {
         try {
           return JSON.parse(attempt);
         } catch {
@@ -353,6 +368,49 @@ function parseTraceJson(jsonText: string): unknown {
     }
   }
   return null;
+}
+
+/** Repair unescaped double quotes inside JSON string values. The prompt
+ *  forbids raw quotes in desc/label/output (cout << x << " " must be written
+ *  with single quotes) but the model violates it occasionally, and a single
+ *  unescaped inner quote corrupts string-boundary tracking for every parser.
+ *  Heuristic: a quote inside a string only closes the string when the next
+ *  non-whitespace character is a JSON structural character (, } ] : or
+ *  end-of-input); otherwise it is an inner quote and gets escaped. */
+function fixInnerQuotes(s: string): string {
+  const STRUCT = new Set([",", "}", "]", ":"]);
+  let out = "";
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) {
+        out += ch;
+        esc = false;
+      } else if (ch === "\\") {
+        out += ch;
+        esc = true;
+      } else if (ch === '"') {
+        let j = i + 1;
+        while (j < s.length && /\s/.test(s[j])) j++;
+        const next = j < s.length ? s[j] : "";
+        if (next === "" || STRUCT.has(next)) {
+          // legitimate string terminator
+          inStr = false;
+          out += ch;
+        } else {
+          out += '\\"'; // inner quote — escape it
+        }
+      } else {
+        out += ch;
+      }
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    out += ch;
+  }
+  return out;
 }
 
 /** Replace Python-style literals (True/False/None/NaN) with JSON equivalents, outside of strings. */
