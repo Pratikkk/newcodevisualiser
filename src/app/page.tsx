@@ -356,7 +356,7 @@ async function pollAiTraceJob(
   jobId: string,
   signal?: AbortSignal,
 ): Promise<AiTraceJobReply> {
-  const deadline = Date.now() + 180_000;
+  const deadline = Date.now() + 240_000;
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     await new Promise((r) => setTimeout(r, 2_500));
@@ -659,7 +659,7 @@ export default function Home() {
             timedOut: !!data.timedOut,
             truncated: !!data.truncated,
           });
-          setWasmStatus("Building the step-by-step flowchart (AI) — this can take up to a minute…");
+          setWasmStatus("Building the step-by-step flowchart (AI) — recursion-heavy programs can take a couple of minutes…");
           const job = await pollAiTraceJob(data.traceJobId, signal);
           if (job.status === "missing") {
             throw new Error(

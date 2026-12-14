@@ -20,7 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "crypto";
-import { analyzeTraceAi } from "@/lib/ai-analyze";
+import { analyzeTraceAi, AiAnalyzeResult } from "@/lib/ai-analyze";
 
 export interface AiJobState {
   id: string;
@@ -43,10 +43,21 @@ const globalStore = globalThis as unknown as { [GLOBAL_KEY]?: Map<string, AiJobS
 const JOBS: Map<string, AiJobState> = globalStore[GLOBAL_KEY] ?? new Map();
 globalStore[GLOBAL_KEY] = JOBS;
 
-/** Generous wall-clock cap for one AI attempt inside a job. There is no
- *  gateway window to respect here (each poll response is tiny), so slow
- *  recursion-heavy programs get the time they actually need. */
-const AI_ATTEMPT_CAP_MS = 100_000;
+/** Generous wall-clock cap for the WHOLE job. There is no gateway window to
+ *  respect here (each poll response is tiny), so slow recursion-heavy
+ *  programs get the time they actually need — measured AI generations run
+ *  ~40–70 s, so two attempts must fit into this budget. */
+const AI_ATTEMPT_CAP_MS = 150_000;
+
+/** Wall-clock cap for the FIRST AI attempt. Keeping it below the total job
+ *  cap guarantees the escalated retry (when needed) gets a usable slice of
+ *  the remaining budget instead of being starved. */
+const ATTEMPT_1_CAP_MS = 70_000;
+
+/** Do not even start the escalated retry unless at least this much of the
+ *  job budget remains — a retry that would be killed almost immediately is
+ *  worth less than keeping the (clamped) first attempt. */
+const RETRY_MIN_BUDGET_MS = 15_000;
 
 const JOB_TTL_MS = 10 * 60 * 1000;
 const JOB_MAX_COUNT = 40;
@@ -133,15 +144,52 @@ export function getAiJob(id: string): AiJobState | undefined {
   return JOBS.get(id);
 }
 
+/** Score an attempt result: lower is better. An unusable trace scores
+ *  Infinity (never chosen over a usable one); among usable traces, fewer
+ *  pre-clamp steps means the model respected the budget better and the
+ *  clamped result preserves more structure. */
+function attemptScore(r: AiAnalyzeResult | null): number {
+  if (!r || !traceUsable(r.trace)) return Infinity;
+  return r.preClampSteps;
+}
+
 async function runJob(id: string, input: AiJobInput) {
   const job = JOBS.get(id);
   if (!job) return;
   try {
-    const { trace } = await raceTimeout(
-      analyzeTraceAi(input.code, input.language, input.stdout),
-      AI_ATTEMPT_CAP_MS,
-      "AI trace",
-    );
+    const startedAt = Date.now();
+    let best: AiAnalyzeResult | null = null;
+    try {
+      best = await raceTimeout(
+        analyzeTraceAi(input.code, input.language, input.stdout),
+        ATTEMPT_1_CAP_MS,
+        "AI trace",
+      );
+    } catch (e) {
+      console.error("AI trace attempt 1 failed:", e instanceof Error ? e.message : e);
+    }
+
+    // Escalated retry: when the first attempt blew the step budget (the model
+    // unrolled loops / recursion into 40+ steps, which the clamp then flattens
+    // into a structureless graph) or was unusable, ask once more with a strict
+    // budget correction. Chosen only if it scores better than attempt 1.
+    if (best === null || best.oversized || !traceUsable(best.trace)) {
+      const remaining = AI_ATTEMPT_CAP_MS - (Date.now() - startedAt);
+      if (remaining >= RETRY_MIN_BUDGET_MS) {
+        try {
+          const retry = await raceTimeout(
+            analyzeTraceAi(input.code, input.language, input.stdout, true),
+            remaining,
+            "AI trace retry",
+          );
+          if (attemptScore(retry) <= attemptScore(best)) best = retry;
+        } catch (e) {
+          console.error("AI trace retry failed:", e instanceof Error ? e.message : e);
+        }
+      }
+    }
+
+    const trace = best?.trace;
     if (!traceUsable(trace)) {
       const tr = trace as { nodes?: unknown[]; steps?: unknown[]; error?: unknown } | null;
       console.error(

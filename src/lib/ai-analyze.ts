@@ -92,6 +92,12 @@ export const LANGUAGE_ADDENDA: Record<string, string> = {
 
 export interface AiAnalyzeResult {
   trace: unknown;
+  /** Step/node counts BEFORE the deterministic clamp was applied. */
+  preClampSteps: number;
+  preClampNodes: number;
+  /** True when the model ignored the step/node budget and the trace had to
+   *  be clamped (the caller may retry once with the strict escalation). */
+  oversized: boolean;
 }
 
 /** Ask the AI to simulate a program and return a parsed trace JSON object.
@@ -102,6 +108,9 @@ export async function analyzeTraceAi(
   code: string,
   language: string,
   realStdout?: string,
+  /** Append the strict step-budget correction (used for a retry after the
+   *  first attempt unrolled loops / recursion past the trace limits). */
+  escalate = false,
 ): Promise<AiAnalyzeResult> {
   if (!AI_LANGUAGES[language]) {
     throw new Error("Unsupported language");
@@ -115,6 +124,7 @@ export async function analyzeTraceAi(
       ? `VERIFIED OUTPUT — this program was actually compiled and run, and its real stdout is:\n${realStdout}\nYour trace's "output" strings must reproduce EXACTLY these lines (same values, same spacing, same line breaks) — never invent different values or different line splits.`
       : "",
     "",
+    escalate ? ESCALATION_ADDENDUM : "",
     "Produce the visualization trace JSON for this program. Simulate it exactly.",
     "",
     "```",
@@ -147,8 +157,21 @@ export async function analyzeTraceAi(
     console.error("analyze parse failed. head:", raw.slice(0, 300), "| tail:", raw.slice(-300));
     throw new Error("AI returned malformed JSON. Please try again.");
   }
-  return { trace: clampOversizedTrace(salvagePartialTrace(trace, code), code) };
+  const salvaged = salvagePartialTrace(trace, code);
+  const preClampSteps = Array.isArray(salvaged.steps) ? salvaged.steps.length : 0;
+  const preClampNodes = Array.isArray(salvaged.nodes) ? salvaged.nodes.length : 0;
+  const oversized = preClampSteps > CLAMP_MAX_STEPS || preClampNodes > CLAMP_MAX_NODES;
+  return { trace: clampOversizedTrace(salvaged, code), preClampSteps, preClampNodes, oversized };
 }
+
+/** Appended to the user prompt on the escalation retry, after the first
+ *  attempt blew the step budget by unrolling loops / recursion. Written as a
+ *  firm correction with concrete, checkable rules. */
+const ESCALATION_ADDENDUM = `STRICT CORRECTION — a previous attempt of this task produced far too many steps because it unrolled loops and recursive calls. This attempt MUST obey these hard rules:
+- Every loop is simulated for AT MOST its first 3 iterations. After the 3rd iteration, append ONE step on the loop-condition node whose desc starts with "(loop truncated)", then continue with the statements AFTER the loop. A loop that runs 10 times still only gets 3 iterations of steps.
+- Recursion: simulate AT MOST the first 3 calls in total (across ALL call sites). After the 3rd call, append ONE step whose desc starts with "(recursion truncated)", then continue with the top-level statements after the initial call site. Each function's body still appears exactly once in its own fn: section — recursion never adds nodes.
+- HARD LIMITS: max 25 nodes and max 35 steps. If you exceed these limits the entire response is discarded and the learner gets nothing.
+- One step = one statement execution. Never one step per loop iteration beyond the 3-iteration cap, never one step per recursive call beyond the 3-call cap.`;
 
 const SALVAGE_MAX_LABEL = 44;
 
@@ -217,6 +240,47 @@ function salvagePartialTrace(trace: unknown, source: string): AiTraceJson {
   return rebuildGraphFromSteps(steps, source);
 }
 
+interface FnRange {
+  name: string;
+  /** 1-based line numbers of the function body (definition line included). */
+  start: number;
+  end: number;
+}
+
+/** Find function-definition body ranges by brace matching, so rebuilt graphs
+ *  can assign steps to fn:<name> sections. Handles the common C++ / Java /
+ *  Go definition styles; returns an empty list when nothing matches
+ *  (e.g. Python), in which case every rebuilt node stays in "main". */
+function detectFunctionRanges(srcLines: string[]): FnRange[] {
+  const ranges: FnRange[] = [];
+  const defRe = /^[A-Za-z_][\w\s:*&<>,~[\]]*?\b([A-Za-z_]\w*)\s*\(([^()]|\([^()]*\))*\)\s*(?:const)?\s*\{/;
+  const skipRe = /^(if|for|while|switch|else|do|try|catch|return)\b/;
+  for (let i = 0; i < srcLines.length; i++) {
+    const line = srcLines[i].trim();
+    if (skipRe.test(line)) continue;
+    const m = defRe.exec(line);
+    if (!m) continue;
+    const name = m[1];
+    if (name === "if" || name === "for" || name === "while" || name === "switch" || name === "return") continue;
+    // brace-match from the definition line to find the end of the body
+    let depth = 0;
+    let end = i;
+    for (let j = i; j < srcLines.length; j++) {
+      for (const ch of srcLines[j]) {
+        if (ch === "{") depth++;
+        else if (ch === "}") depth--;
+      }
+      if (depth <= 0) {
+        end = j;
+        break;
+      }
+    }
+    ranges.push({ name, start: i + 1, end: end + 1 });
+    i = end; // skip the body — no nested definitions in this simple model
+  }
+  return ranges;
+}
+
 /** Build a flow graph (nodes + edges) purely from an observed step sequence:
  *  one node per referenced statement, edges from consecutive transitions
  *  (backward = loop), decision/io/return kinds inferred from the step
@@ -224,13 +288,32 @@ function salvagePartialTrace(trace: unknown, source: string): AiTraceJson {
  *  partial-response salvage path and the oversized-trace clamp. */
 function rebuildGraphFromSteps(steps: AiStep[], source: string): AiTraceJson {
   const srcLines = source.split("\n");
+  const fnRanges = detectFunctionRanges(srcLines);
+
+  /** Section for a step: the function whose source line range contains the
+   *  step's line number, else "main". This restores fn: sections (and with
+   *  them call stacks + the recursion tree) even for traces whose graph had
+   *  to be rebuilt from a clamped step list. */
+  const sectionOfLine = (line: number | undefined): string => {
+    if (!line || line < 1) return "main";
+    for (const fr of fnRanges) {
+      if (line >= fr.start && line <= fr.end) return fr.name === "main" ? "main" : `fn:${fr.name}`;
+    }
+    return "main";
+  };
 
   const nodeMap = new Map<string, AiNode>();
   const order: string[] = [];
   const ensureNode = (id: string, step: AiStep): AiNode => {
     const found = nodeMap.get(id);
     if (found) return found;
-    const label = lineSnippet(srcLines, step.line) || step.desc.slice(0, SALVAGE_MAX_LABEL);
+    const srcLabel = lineSnippet(srcLines, step.line);
+    // punctuation-only source lines ("}", ";") make useless node labels —
+    // prefer the step description when the source line carries no words
+    const label =
+      srcLabel && !/^[{};()\s]*$/.test(srcLabel)
+        ? srcLabel
+        : step.desc.slice(0, SALVAGE_MAX_LABEL);
     const node: AiNode = {
       id,
       kind: "process",
@@ -238,7 +321,7 @@ function rebuildGraphFromSteps(steps: AiStep[], source: string): AiTraceJson {
       line: step.line ?? 0,
       col: indentCol(srcLines, step.line),
       row: order.length,
-      section: "main",
+      section: sectionOfLine(step.line),
     };
     nodeMap.set(id, node);
     order.push(id);
