@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compileAndTrace, CompileResult, ExecStep } from "@/lib/interpreter";
 import { sqlToCompileResult, SqlRunResult } from "@/lib/sql-engine";
-import { aiTraceToResult } from "@/lib/ai-trace";
+import { aiTraceToResult, type AiTraceJson } from "@/lib/ai-trace";
 import { buildTraceFromRealRun, RawTraceDoc } from "@/lib/trace-graph";
 import {
   runPythonWasm,
@@ -240,6 +240,8 @@ interface ExecInfo {
   limitations?: string[];
   diverged?: boolean;
   stdout?: string;
+  stderr?: string;
+  exitCode?: number;
   timedOut?: boolean;
   truncated?: boolean;
 }
@@ -334,6 +336,8 @@ interface SandboxReply {
   limitations?: string[];
   diverged?: boolean;
   stdout?: string;
+  stderr?: string;
+  exitCode?: number;
   timedOut?: boolean;
   truncated?: boolean;
   trace?: unknown;
@@ -357,21 +361,57 @@ interface AiTraceJobReply {
  *  25–60 s — impossible to fit in a single request). A transient poll
  *  failure (hiccup, HTML error page from a proxy) is retried — only the job
  *  lifecycle itself or the overall deadline end the loop. */
-/** Static-hosting stub — background AI trace jobs unavailable on GitHub Pages. */
 async function pollAiTraceJob(
   jobId: string,
   signal?: AbortSignal,
 ): Promise<AiTraceJobReply> {
-  throw new Error("Background AI trace jobs are unavailable on static hosting.");
+  const deadline = Date.now() + 300_000; // 5 minute overall deadline
+  const interval = 3000; // poll every 3 seconds
+
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+    try {
+      const res = await fetch(`/api/trace-ai?id=${encodeURIComponent(jobId)}`, {
+        signal,
+        cache: "no-store",
+      });
+      const data = (await res.json()) as AiTraceJobReply;
+
+      if (data.status === "done" || data.status === "error" || data.status === "missing") {
+        return data;
+      }
+      // status === "pending", keep polling
+    } catch {
+      // transient failure — retry on next interval
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+
+  throw new Error("AI trace job timed out");
 }
 
-/** Static-hosting stub — server-side execution unavailable on GitHub Pages. */
+/** POST JSON to a server API route and parse the response. Throws on non-ok
+ *  status so callers can use try/catch. */
 async function postSandboxJson(
   url: string,
   payload: { code: string; language: string },
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; data: SandboxReply }> {
-  throw new Error("Server-side execution is unavailable on static hosting.");
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  let data: SandboxReply;
+  try {
+    data = (await res.json()) as SandboxReply;
+  } catch {
+    data = { error: `Server returned ${res.status}` };
+  }
+  return { ok: res.ok, data };
 }
 
 export default function Home() {
@@ -578,16 +618,76 @@ export default function Home() {
   }, []);
 
   /** Map a background AI trace failure to a learner-appropriate message. */
-  /** Static-hosting replacement — C++ / Java / Go require a server sandbox.
-   *  Python and Ruby run client-side via WASM. */
-  const runStaticSandbox = useCallback(async (src: string, lang: string): Promise<never> => {
-    const unavailableMsg = {
-      cpp: "C++ execution requires a server sandbox — unavailable on static hosting. Use JavaScript, Python, or Ruby instead.",
-      java: "Java execution requires a server sandbox — unavailable on static hosting. Use JavaScript, Python, or Ruby instead.",
-      go: "Go execution requires a server sandbox — unavailable on static hosting. Use JavaScript, Python, or Ruby instead.",
-    }[lang];
-    throw new Error(unavailableMsg ?? "Server-side execution unavailable on static hosting.");
-  }, []);
+  /** Server-side execution for C++ / Java / Go via /api/execute.
+   *  For hybrid mode, polls /api/trace-ai until the AI step trace is ready. */
+  const runStaticSandbox = useCallback(
+    async (src: string, lang: string, signal: AbortSignal): Promise<void> => {
+      setWasmStatus(`Sending ${lang.toUpperCase()} code to the execution server…`);
+
+      const reply = await postSandboxJson("/api/execute", { code: src, language: lang }, signal);
+
+      if (signal.aborted) return;
+
+      if (!reply.ok || reply.data.error) {
+        const errMsg =
+          (reply.data.error as { message?: string } | null | undefined)?.message ||
+          reply.data.aiError ||
+          `Server returned ${reply.data.stage ?? "unknown error"}`;
+        throw new Error(errMsg);
+      }
+
+      const data = reply.data;
+
+      if (data.mode === "real" && data.trace) {
+        // Python real mode from server — trace is already an AiTraceJson
+        setResult(aiTraceToResult(data.trace as AiTraceJson));
+        setExecInfo({
+          mode: "real",
+          language: lang,
+          runtime: data.runtime,
+          stdout: data.stdout,
+          stderr: data.stderr,
+          exitCode: data.exitCode,
+          timedOut: data.timedOut,
+          truncated: data.truncated,
+          limitations: data.limitations,
+        });
+      } else if (data.mode === "hybrid" && data.traceJobId) {
+        // C++ / Java / Go hybrid — real run done, poll for AI step trace
+        setWasmStatus(`Running ${lang.toUpperCase()} on the server, building step trace…`);
+
+        const jobReply = await pollAiTraceJob(data.traceJobId, signal);
+
+        if (signal.aborted) return;
+
+        if (jobReply.status === "error") {
+          throw new Error(jobReply.aiError || "AI trace failed");
+        }
+        if (jobReply.status === "missing") {
+          throw new Error("AI trace job expired on the server");
+        }
+        if (!jobReply.trace) {
+          throw new Error("No trace returned from the server");
+        }
+
+        setResult(aiTraceToResult(jobReply.trace as AiTraceJson));
+        setExecInfo({
+          mode: "hybrid",
+          language: lang,
+          runtime: data.runtime,
+          stdout: data.stdout,
+          stderr: data.stderr,
+          exitCode: data.exitCode,
+          timedOut: data.timedOut,
+          diverged: jobReply.diverged,
+          limitations: data.limitations,
+        });
+      } else {
+        throw new Error("Unexpected response from execution server");
+      }
+    },
+    [postSandboxJson, pollAiTraceJob],
+  );
 
   /** Client-side AI analysis for languages needing server-side simulation.
    *  Replaces /api/analyze on GitHub Pages static hosting. */
@@ -707,8 +807,8 @@ export default function Home() {
           }
         }
       } else {
-        // C++ / Java / Go: not available on static hosting
-        await runStaticSandbox(src, lang);
+        // C++ / Java / Go: real server-side execution via /api/execute
+        await runStaticSandbox(src, lang, signal);
       }
       setVizCode(src);
       award([{ type: "visualize", language: lang }]);
