@@ -132,7 +132,10 @@ function firstUserKeyFromRequest(req: Request): { apiKey: string; baseUrl?: stri
 
 /** Resolve the AI client for a request. `userId` comes from the session (next-auth
  *  once wired up; a demo header `x-byok-user-id` works until then). */
-export async function getAiClient(req: Request): Promise<ResolvedClient> {
+export async function getAiClient(
+  req: Request,
+  userId?: string,
+): Promise<ResolvedClient> {
   // 1) Per-request transient key — highest priority, never stored.
   const transient = firstUserKeyFromRequest(req);
   if (transient) {
@@ -149,42 +152,59 @@ export async function getAiClient(req: Request): Promise<ResolvedClient> {
     };
   }
 
-  // 2) User's stored key from the database.
-  const userId = req.headers.get("x-byok-user-id") || undefined;
-  if (userId) {
-    try {
-      const key = await db.aiKey.findFirst({
-        where: { userId },
-        orderBy: { lastUsedAt: "asc" }, // least-recently-used first (basic rotation hint)
-      });
-      if (key && key.encryptedKey) {
-        const plaintext = decryptSecret(key.encryptedKey);
-        const provider = (key.provider ?? "custom").toLowerCase();
-        const client = new OpenAiCompatibleClient({
-          apiKey: plaintext,
-          baseUrl: key.baseUrl,
-          model: key.model,
-        });
-        // Record last-used (fire-and-forget, don't block the response).
-        void db.aiKey.update({
-          where: { id: key.id },
-          data: { lastUsedAt: new Date() },
-        }).catch(() => {});
-        return {
-          source: "user",
-          keyPrefix: key.keyPrefix ?? maskSecret(plaintext),
-          provider,
-          chat: { completions: { create: (o) => client.create(o) } },
-        };
-      }
-    } catch (e) {
-      // If encryption isn't configured or the key is corrupt, fall through to
-      // the app fallback rather than failing the whole request.
-      console.error("BYOK: could not resolve stored user key:", e instanceof Error ? e.message : e);
-    }
+  // 2) User's stored key from the database (session userId takes priority over header).
+  const effectiveUserId = (userId ?? req.headers.get("x-byok-user-id")) || undefined;
+  if (effectiveUserId) {
+    return resolveClientForUser(effectiveUserId);
   }
 
   // 3) App fallback — ZAI, app pays, no user key.
+  return fallbackClient();
+}
+
+/** Resolve the AI client for a userId (used by background jobs and sessions).
+ *  Falls back to ZAI if the user has no key or decryption fails. */
+export async function getAiClientForUser(userId: string): Promise<ResolvedClient> {
+  return resolveClientForUser(userId);
+}
+
+/** Shared resolution logic: try the user's stored key, fall back to ZAI. */
+async function resolveClientForUser(userId: string): Promise<ResolvedClient> {
+  try {
+    const key = await db.aiKey.findFirst({
+      where: { userId },
+      orderBy: { lastUsedAt: "asc" }, // least-recently-used first (basic rotation hint)
+    });
+    if (key && key.encryptedKey) {
+      const plaintext = decryptSecret(key.encryptedKey);
+      const provider = (key.provider ?? "custom").toLowerCase();
+      const client = new OpenAiCompatibleClient({
+        apiKey: plaintext,
+        baseUrl: key.baseUrl,
+        model: key.model,
+      });
+      // Record last-used (fire-and-forget, don't block the response).
+      void db.aiKey.update({
+        where: { id: key.id },
+        data: { lastUsedAt: new Date() },
+      }).catch(() => {});
+      return {
+        source: "user",
+        keyPrefix: key.keyPrefix ?? maskSecret(plaintext),
+        provider,
+        chat: { completions: { create: (o) => client.create(o) } },
+      };
+    }
+  } catch (e) {
+    // If encryption isn't configured or the key is corrupt, fall through to
+    // the app fallback rather than failing the whole request.
+    console.error("BYOK: could not resolve stored user key:", e instanceof Error ? e.message : e);
+  }
+  return fallbackClient();
+}
+
+/** App fallback — ZAI, app pays, no user key. */
+function fallbackClient(): ResolvedClient {
   const client = new ZaiClient();
   return {
     source: "fallback",
