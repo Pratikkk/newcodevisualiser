@@ -8,6 +8,7 @@
 import ZAI from "z-ai-web-dev-sdk";
 import JSON5 from "json5";
 import type { AiEdge, AiNode, AiStep, AiTraceJson } from "@/lib/ai-trace";
+import { ResolvedClient } from "@/lib/ai-client";
 
 export const AI_LANGUAGES: Record<string, string> = {
   python: "Python",
@@ -103,14 +104,18 @@ export interface AiAnalyzeResult {
 /** Ask the AI to simulate a program and return a parsed trace JSON object.
  *  When `realStdout` is provided (hybrid mode: the program was really
  *  compiled & run before this call), the AI is told the verified output up
- *  front so its inferred console lines match reality instead of drifting. */
+ *  front so its inferred console lines match reality instead of drifting.
+ *
+ *  BYOK: when `client` is supplied (resolved from the request via
+ *  getAiClient), that client is used — a user-supplied key takes precedence
+ *  over the app's ZAI fallback. When omitted, the app's ZAI fallback is used.
+ */
 export async function analyzeTraceAi(
   code: string,
   language: string,
   realStdout?: string,
-  /** Append the strict step-budget correction (used for a retry after the
-   *  first attempt unrolled loops / recursion past the trace limits). */
   escalate = false,
+  client?: ResolvedClient,
 ): Promise<AiAnalyzeResult> {
   if (!AI_LANGUAGES[language]) {
     throw new Error("Unsupported language");
@@ -134,14 +139,10 @@ export async function analyzeTraceAi(
     .filter((s) => s !== "")
     .join("\n");
 
-  const zai = await ZAI.create();
-  const completion = await zai.chat.completions.create({
-    messages: [
-      { role: "assistant", content: SYSTEM_PROMPT },
-      { role: "user", content: userContent },
-    ],
-    thinking: { type: "disabled" },
-  });
+  const completion = await createAiCompletion(client, [
+    { role: "assistant", content: SYSTEM_PROMPT },
+    { role: "user", content: userContent },
+  ]);
 
   let raw = completion.choices[0]?.message?.content ?? "";
   if (!raw.trim()) throw new Error("Empty response from AI");
@@ -556,4 +557,35 @@ function closeJson(s: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Create a chat completion using the BYOK-resolved client when available,
+ *  otherwise the app's ZAI fallback. Always normalizes to AiCompletionResponse. */
+async function createAiCompletion(
+  client: ResolvedClient | undefined,
+  messages: { role: string; content: string }[],
+): Promise<{ choices: { message: { content: string } }[] }> {
+  if (client) {
+    const res = await client.chat.completions.create({
+      messages,
+      thinking: { type: "disabled" },
+    } as unknown as {
+      messages: { role: string; content: string }[];
+      thinking: { type: string };
+    });
+    return {
+      choices: [{ message: { content: res.choices[0]?.message?.content ?? "" } }],
+    };
+  }
+  const zai = await ZAI.create();
+  const completion = await zai.chat.completions.create({
+    messages,
+    thinking: { type: "disabled" },
+  } as unknown as {
+    messages: { role: string; content: string }[];
+    thinking: { type: string };
+  });
+  return {
+    choices: [{ message: { content: completion.choices[0]?.message?.content ?? "" } }],
+  };
 }
