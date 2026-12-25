@@ -13,6 +13,7 @@ import {
   runRubyWasm,
   WasmUnavailableError as RubyWasmUnavailableError,
 } from "@/lib/runtime/ruby-wasm-runner";
+import { runTypeScript } from "@/lib/runtime/ts-runner";
 import { SAMPLES, LANGUAGES } from "@/lib/samples";
 import { detectLanguage, confidenceLabel } from "@/lib/detect-language";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
@@ -221,6 +222,7 @@ const SHORTCUTS = [
 
 const LANG_HINTS: Record<string, string> = {
   javascript: "Supports let/const, if/else, while/for, functions, arrays, console.log",
+  typescript: "Transpiled locally to JavaScript, then interpreted step by step — no server",
   python: "Real runtime: executed by CPython (WebAssembly) in your browser — real steps, values & output",
   cpp: "Hybrid: real g++ compile + run (genuine output), AI-inferred step trace",
   java: "Hybrid: real OpenJDK run (genuine output), AI-inferred step trace",
@@ -297,6 +299,7 @@ function PaneRail({
 
 const CODE_EXT: Record<string, string> = {
   javascript: "js",
+  typescript: "ts",
   python: "py",
   cpp: "cpp",
   java: "java",
@@ -395,7 +398,7 @@ export default function Home() {
   const [prevRunStats, setPrevRunStats] = useState<RunStats | null>(null);
   const [lastRunStats, setLastRunStats] = useState<RunStats | null>(null);
   const isSql = language === "sql";
-  const runsLocally = language === "javascript" || isSql;
+  const runsLocally = language === "javascript" || language === "typescript" || isSql;
   const [predictMode, setPredictMode] = useState(false);
   const [pendingQ, setPendingQ] = useState<PredictQuestion | null>(null);
   const [predScore, setPredScore] = useState({ correct: 0, wrong: 0, streak: 0, best: 0 });
@@ -626,6 +629,11 @@ export default function Home() {
     try {
       if (lang === "javascript") {
         setResult(compileAndTrace(src));
+      } else if (lang === "typescript") {
+        // TypeScript is transpiled locally to JavaScript (no network), then
+        // interpreted by the same tree-walking interpreter.
+        const tsResult = await runTypeScript(src);
+        setResult(tsResult);
       } else if (lang === "sql") {
         const { result: sqlResult, run } = sqlToCompileResult(src);
         setSqlRun(run);
