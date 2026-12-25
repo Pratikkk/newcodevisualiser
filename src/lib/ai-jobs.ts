@@ -21,6 +21,7 @@
 
 import { randomUUID } from "crypto";
 import { analyzeTraceAi, AiAnalyzeResult } from "@/lib/ai-analyze";
+import { getAiClientForUser } from "@/lib/ai-client";
 
 export interface AiJobState {
   id: string;
@@ -128,6 +129,8 @@ export interface AiJobInput {
   language: string;
   /** Verified real stdout from the sandbox run — grounds the AI's output. */
   stdout?: string;
+  /** Signed-in user id — used to resolve their BYOK key for this job. */
+  userId?: string;
 }
 
 /** Kick off an AI step-trace build in the background and return its id at
@@ -159,9 +162,12 @@ async function runJob(id: string, input: AiJobInput) {
   try {
     const startedAt = Date.now();
     let best: AiAnalyzeResult | null = null;
+
+    // Resolve the user's BYOK key (or ZAI fallback) once for this job.
+    const aiClient = input.userId ? await getAiClientForUser(input.userId) : undefined;
     try {
       best = await raceTimeout(
-        analyzeTraceAi(input.code, input.language, input.stdout),
+        analyzeTraceAi(input.code, input.language, input.stdout, false, aiClient),
         ATTEMPT_1_CAP_MS,
         "AI trace",
       );
@@ -178,7 +184,7 @@ async function runJob(id: string, input: AiJobInput) {
       if (remaining >= RETRY_MIN_BUDGET_MS) {
         try {
           const retry = await raceTimeout(
-            analyzeTraceAi(input.code, input.language, input.stdout, true),
+            analyzeTraceAi(input.code, input.language, input.stdout, true, aiClient),
             remaining,
             "AI trace retry",
           );
