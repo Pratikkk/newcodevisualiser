@@ -8,7 +8,7 @@
 // or OS keychain where they could be securely stored.
 // ---------------------------------------------------------------------------
 
-export type AiProvider = "openai" | "deepseek" | "custom";
+export type AiProvider = "openai" | "deepseek" | "nvidia-nim" | "custom";
 
 export interface StoredAiKey {
   id: string;
@@ -130,8 +130,17 @@ function maskBrowserSecret(secret: string): string {
 const PROVIDER_CONFIG: Record<string, { baseUrl: string; defaultModel: string; chatPath: string }> = {
   openai: { baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", chatPath: "/chat/completions" },
   deepseek: { baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat", chatPath: "/chat/completions" },
+  "nvidia-nim": { baseUrl: "https://integrate.api.nvidia.com/v1", defaultModel: "", chatPath: "/chat/completions" },
   custom: { baseUrl: "", defaultModel: "", chatPath: "/chat/completions" },
 };
+
+function modelFor(provider: string, configuredModel: string): string {
+  const model = configuredModel === "default"
+    ? PROVIDER_CONFIG[provider]?.defaultModel
+    : configuredModel;
+  if (!model) throw new Error("Enter a model name for this provider.");
+  return model;
+}
 
 /** Call an OpenAI-compatible provider directly from the browser. */
 async function callOpenAiCompatible(
@@ -229,10 +238,12 @@ export async function testAiKeyBrowser(args: {
   if (!config) throw new Error("Choose a supported provider.");
   const baseUrl = args.baseUrl?.trim() || config.baseUrl;
   if (!baseUrl) throw new Error("Enter an endpoint URL for this provider.");
+  const model = args.model?.trim() || config.defaultModel;
+  if (!model) throw new Error("Enter a model name for this provider.");
   await callOpenAiCompatible(
     args.apiKey,
     baseUrl,
-    args.model?.trim() || config.defaultModel,
+    model,
     [{ role: "user", content: "Reply with OK." }],
     config.chatPath,
   );
@@ -317,7 +328,7 @@ Use Markdown. Never invent variables or behavior that is not in the provided dat
 
   const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
   const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
-  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+  const modelName = modelFor(resolved.provider, resolved.model);
 
   const content = await callOpenAiCompatible(
     resolved.apiKey,
@@ -400,7 +411,7 @@ Never invent behavior that is not in the provided data. If the static estimate m
 
   const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
   const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
-  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+  const modelName = modelFor(resolved.provider, resolved.model);
 
   const content = await callOpenAiCompatible(
     resolved.apiKey,
@@ -482,7 +493,7 @@ RULES:
 
   const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
   const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
-  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+  const modelName = modelFor(resolved.provider, resolved.model);
 
   const content = await callOpenAiCompatible(
     resolved.apiKey,
@@ -611,7 +622,7 @@ Respond with ONLY one valid JSON object (no markdown fences, no commentary) with
 
   const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
   const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
-  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+  const modelName = modelFor(resolved.provider, resolved.model);
 
   const content = await callOpenAiCompatible(
     resolved.apiKey,
