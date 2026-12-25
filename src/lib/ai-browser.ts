@@ -1,16 +1,14 @@
 // ---------------------------------------------------------------------------
 // Client-side AI service for GitHub Pages static hosting.
 //
-// Since GitHub Pages is static-only, we can't run server API routes. Instead,
-// the browser calls AI provider APIs directly using the user's BYOK key stored
-// in localStorage.
+// Since GitHub Pages is static-only, the browser calls supported AI providers
+// directly using the user's BYOK key held in memory for this tab only.
 //
-// Security note: Keys stored in localStorage are accessible to any JS running
-// on the page. This is inherent to client-only hosting. Users who want
-// server-side key encryption should use the full server deployment instead.
+// Keys are deliberately not persisted: static hosting has no trusted server
+// or OS keychain where they could be securely stored.
 // ---------------------------------------------------------------------------
 
-export type AiProvider = "openai" | "deepseek" | "google" | "anthropic" | "custom";
+export type AiProvider = "openai" | "deepseek" | "custom";
 
 export interface StoredAiKey {
   id: string;
@@ -29,35 +27,48 @@ export interface AiCompletionResult {
   source: "user" | "fallback";
 }
 
-const STORAGE_KEY = "cv_ai_keys_v1";
 const FALLBACK_NOTICE =
   "No AI key configured. Add your API key in Settings to use AI features (explain, quiz, complexity).";
 
-/** Simple obfuscation for localStorage — not real security, just casual
- *  deterrence against casual inspection. Client-side hosting cannot provide
- *  at-rest encryption for keys. */
-function obfuscate(s: string): string {
-  return btoa(unescape(encodeURIComponent(s)));
+const sessionKeys = new Map<string, { metadata: StoredAiKey; secret: string }>();
+let activeKeyId: string | null = null;
+const emptyKeySnapshot = { keys: [] as StoredAiKey[], activeKeyId: null as string | null };
+let keySnapshot = emptyKeySnapshot;
+const keyListeners = new Set<() => void>();
+
+function publishKeySnapshot(): void {
+  keySnapshot = { keys: listAiKeysBrowser(), activeKeyId };
+  keyListeners.forEach((listener) => listener());
 }
 
-function deobfuscate(s: string): string {
-  return decodeURIComponent(escape(atob(s)));
+export function subscribeBrowserAiKeys(listener: () => void): () => void {
+  keyListeners.add(listener);
+  return () => keyListeners.delete(listener);
 }
 
-/** List stored AI keys from localStorage (metadata only — no plaintext keys). */
-export function listAiKeysBrowser(): StoredAiKey[] {
-  if (typeof window === "undefined") return [];
+export function getBrowserAiKeysSnapshot() {
+  return keySnapshot;
+}
+
+export function getServerBrowserAiKeysSnapshot() {
+  return emptyKeySnapshot;
+}
+
+export function clearLegacyStoredAiKeysBrowser(): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { keys: StoredAiKey[] };
-    return parsed.keys ?? [];
+    localStorage.removeItem("cv_ai_keys_v1");
+    return true;
   } catch {
-    return [];
+    return false;
   }
 }
 
-/** Store (upsert) an AI key in localStorage. The plaintext key is obfuscated. */
+/** List metadata for keys held in memory in this tab. */
+export function listAiKeysBrowser(): StoredAiKey[] {
+  return [...sessionKeys.values()].map(({ metadata }) => metadata);
+}
+
+/** Keep a key in tab memory only; it is lost when the page is reloaded or closed. */
 export function upsertAiKeyBrowser(args: {
   provider: string;
   apiKey: string;
@@ -65,76 +76,60 @@ export function upsertAiKeyBrowser(args: {
   baseUrl?: string | null;
   model?: string | null;
 }): StoredAiKey {
-  if (typeof window === "undefined") {
-    throw new Error("localStorage not available");
-  }
-  const id = args.name
-    ? `${args.provider}-${args.name.replace(/\s+/g, "-").toLowerCase()}`
-    : `${args.provider}-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+  if (!args.apiKey.trim()) throw new Error("API key is required");
 
+  const existing = listAiKeysBrowser().find((key) => key.provider === args.provider);
+  const id = existing?.id ?? crypto.randomUUID();
   const now = new Date().toISOString();
-  const keyPrefix = args.apiKey.slice(0, 4) + "…" + args.apiKey.slice(-4);
-
-  const existing = listAiKeysBrowser();
-  const idx = existing.findIndex((k) => k.id === id);
-  const entry: StoredAiKey = {
+  const metadata: StoredAiKey = {
     id,
     provider: args.provider,
     name: args.name ?? null,
-    keyPrefix,
+    keyPrefix: maskBrowserSecret(args.apiKey),
     baseUrl: args.baseUrl ?? null,
     model: args.model ?? null,
-    createdAt: idx >= 0 ? existing[idx].createdAt : now,
+    createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
-  const next = idx >= 0 ? [...existing] : [...existing];
-  if (idx >= 0) next[idx] = entry;
-  else next.push(entry);
-
-  // Store the plaintext key separately, keyed by id (obfuscated).
-  const raw = localStorage.getItem(STORAGE_KEY);
-  const parsed = raw ? JSON.parse(raw) : { keys: [] as StoredAiKey[], secrets: {} as Record<string, string> };
-  parsed.keys = next;
-  parsed.secrets = parsed.secrets ?? {};
-  parsed.secrets[id] = obfuscate(args.apiKey);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-  return entry;
+  sessionKeys.set(id, { metadata, secret: args.apiKey });
+  activeKeyId = id;
+  publishKeySnapshot();
+  return metadata;
 }
 
-/** Delete an AI key from localStorage. */
+/** Remove a key from memory and clear the active choice if needed. */
 export function deleteAiKeyBrowser(id: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as { keys: StoredAiKey[]; secrets: Record<string, string> };
-    parsed.keys = parsed.keys.filter((k) => k.id !== id);
-    delete parsed.secrets[id];
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-  } catch {}
+  sessionKeys.delete(id);
+  if (activeKeyId === id) {
+    const nextKey = sessionKeys.keys().next();
+    activeKeyId = nextKey.done ? null : nextKey.value;
+  }
+  publishKeySnapshot();
 }
 
-/** Retrieve the plaintext key for a stored key id. Returns null if not found. */
+/** Retrieve a key from this tab's memory. */
 export function getAiKeyPlaintextBrowser(id: string): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { secrets: Record<string, string> };
-    const secret = parsed?.secrets?.[id];
-    if (!secret) return null;
-    return deobfuscate(secret);
-  } catch {
-    return null;
-  }
+  return sessionKeys.get(id)?.secret ?? null;
+}
+
+export function setActiveAiKeyBrowser(id: string): void {
+  if (!sessionKeys.has(id)) throw new Error("AI key is no longer available in this tab");
+  activeKeyId = id;
+  publishKeySnapshot();
+}
+
+export function getActiveAiKeyIdBrowser(): string | null {
+  return activeKeyId;
+}
+
+function maskBrowserSecret(secret: string): string {
+  return secret.length > 8 ? `${secret.slice(0, 4)}…${secret.slice(-4)}` : "••••••••";
 }
 
 /** Provider base URLs and default models. */
 const PROVIDER_CONFIG: Record<string, { baseUrl: string; defaultModel: string; chatPath: string }> = {
   openai: { baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", chatPath: "/chat/completions" },
   deepseek: { baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat", chatPath: "/chat/completions" },
-  google: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", defaultModel: "gemini-1.5-flash", chatPath: "" }, // handled separately
-  anthropic: { baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-haiku-20240307", chatPath: "/messages" }, // handled separately
   custom: { baseUrl: "", defaultModel: "", chatPath: "/chat/completions" },
 };
 
@@ -146,7 +141,18 @@ async function callOpenAiCompatible(
   messages: { role: string; content: string }[],
   chatPath: string,
 ): Promise<string> {
-  const url = baseUrl.replace(/\/$/, "") + chatPath;
+  const endpoint = new URL(baseUrl);
+  const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
+  if (
+    (endpoint.protocol !== "https:" && !(localHost && endpoint.protocol === "http:")) ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.search ||
+    endpoint.hash
+  ) {
+    throw new Error("Use an HTTPS provider URL without credentials, query parameters, or fragments.");
+  }
+  const url = endpoint.toString().replace(/\/$/, "") + chatPath;
   const res = await fetch(url, {
     method: "POST",
     headers: {
@@ -162,8 +168,7 @@ async function callOpenAiCompatible(
   });
 
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`AI provider returned ${res.status}: ${text.slice(0, 300)}`);
+    throw new Error(`AI provider returned ${res.status}. Check the key, model, and endpoint.`);
   }
 
   const data = await res.json();
@@ -179,7 +184,7 @@ export async function getBrowserAiKey(
   baseUrl?: string | null,
   model?: string | null,
   transientKey?: string,
-): Promise<{ apiKey: string; baseUrl: string; model: string; source: "user" | "fallback"; keyPrefix: string } | null> {
+): Promise<{ apiKey: string; baseUrl: string; model: string; source: "user" | "fallback"; keyPrefix: string; provider: string } | null> {
   // 1) Transient key (passed directly, never stored)
   if (transientKey) {
     return {
@@ -187,13 +192,15 @@ export async function getBrowserAiKey(
       baseUrl: baseUrl ?? "",
       model: model ?? "default",
       source: "user",
-      keyPrefix: transientKey.slice(0, 4) + "…" + transientKey.slice(-4),
+      keyPrefix: maskBrowserSecret(transientKey),
+      provider,
     };
   }
 
-  // 2) Stored key in localStorage
+  // 2) Active key in this tab, then a key matching the requested provider.
   const keys = listAiKeysBrowser();
-  const key = keys.find((k) => k.provider === provider);
+  const key = keys.find((candidate) => candidate.id === activeKeyId)
+    ?? keys.find((candidate) => candidate.provider === provider);
   if (key) {
     const plaintext = getAiKeyPlaintextBrowser(key.id);
     if (plaintext) {
@@ -202,13 +209,33 @@ export async function getBrowserAiKey(
         baseUrl: key.baseUrl ?? "",
         model: key.model ?? "default",
         source: "user",
-        keyPrefix: key.keyPrefix ?? plaintext.slice(0, 4) + "…" + plaintext.slice(-4),
+        keyPrefix: key.keyPrefix ?? maskBrowserSecret(plaintext),
+        provider: key.provider,
       };
     }
   }
 
   // 3) No key available
   return null;
+}
+
+export async function testAiKeyBrowser(args: {
+  provider: string;
+  apiKey: string;
+  baseUrl?: string | null;
+  model?: string | null;
+}): Promise<void> {
+  const config = PROVIDER_CONFIG[args.provider];
+  if (!config) throw new Error("Choose a supported provider.");
+  const baseUrl = args.baseUrl?.trim() || config.baseUrl;
+  if (!baseUrl) throw new Error("Enter an endpoint URL for this provider.");
+  await callOpenAiCompatible(
+    args.apiKey,
+    baseUrl,
+    args.model?.trim() || config.defaultModel,
+    [{ role: "user", content: "Reply with OK." }],
+    config.chatPath,
+  );
 }
 
 /** Generate an AI explanation for a program (client-side, replaces /api/explain). */
