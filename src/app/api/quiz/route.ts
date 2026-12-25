@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { getAiClient } from "@/lib/ai-client";
 import JSON5 from "json5";
 
 export const runtime = "nodejs";
@@ -68,8 +68,9 @@ export async function POST(req: NextRequest) {
       .filter(Boolean)
       .join("\n");
 
-    const zai = await ZAI.create();
-    const completion = await zai.chat.completions.create({
+    // --- BYOK: resolve the user's key (or fall back to the app's ZAI key) ---
+    const ai = await getAiClient(req);
+    const completion = await ai.chat.completions.create({
       messages: [
         { role: "assistant", content: SYSTEM_PROMPT },
         { role: "user", content: userContent },
@@ -125,7 +126,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "The AI produced no valid quiz questions. Try again." }, { status: 502 });
     }
 
-    return NextResponse.json({ questions });
+    const res = NextResponse.json({ questions, aiSource: ai.source, aiProvider: ai.provider });
+    if (ai.keyPrefix) res.headers.set("x-ai-key-prefix", ai.keyPrefix);
+    return res;
   } catch (err) {
     console.error("quiz error:", err);
     return NextResponse.json({ error: "Failed to generate the quiz. Please try again." }, { status: 500 });
