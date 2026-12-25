@@ -21,6 +21,8 @@
 // ---------------------------------------------------------------------------
 
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/lib/auth";
 import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
@@ -163,6 +165,10 @@ const NATIVE_RUN_LIMITS = "-v 2097152 -t 8 -f 51200";
 export async function POST(req: NextRequest) {
   let tmp: string | null = null;
   try {
+    // Resolve the signed-in user for BYOK key resolution in background jobs.
+    const session = await getServerSession(authOptions);
+    const userId = (session as any)?.user?.id;
+
     const body = (await req.json()) as { code?: string; language?: string };
     const lang = body?.language ?? "";
     const code = body?.code ?? "";
@@ -408,7 +414,7 @@ async function finishHybrid({
   // for recursion-heavy programs) and polled by the client via /api/trace-ai.
   // Hand the job the verified stdout so the inferred console lines match the
   // real run instead of drifting.
-  const traceJobId = createAiTraceJob({ code, language: lang, stdout: run.stdout });
+  const traceJobId = createAiTraceJob({ code, language: lang, stdout: run.stdout, userId });
 
   return NextResponse.json({
     ...base,
