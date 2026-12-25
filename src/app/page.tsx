@@ -31,7 +31,7 @@ import {
   removeRecentSnippet,
   type RecentSnippet,
 } from "@/lib/recent-snippets";
-import { Bug } from "lucide-react";
+import { Bug, Key } from "lucide-react";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
@@ -69,6 +69,7 @@ import {
   type LearningState,
   type XpEvent,
 } from "@/lib/learning";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1845,6 +1846,17 @@ export default function Home() {
             >
               <HelpCircle className="h-4 w-4" />
             </Button>
+            <Link href="/settings/ai-keys">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+                aria-label="Open AI key settings"
+                title="AI key settings (Bring Your Own Key)"
+              >
+                <Key className="h-4 w-4" />
+              </Button>
+            </Link>
           </div>
         </div>
       </header>
