@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/lib/auth";
 import { getAiClient } from "@/lib/ai-client";
 import JSON5 from "json5";
 
@@ -46,6 +48,9 @@ interface QuizQuestion {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getServerSession(authOptions);
+    const userId = (session as any)?.user?.id;
+
     const body = (await req.json()) as { code?: string; language?: string; output?: string[] };
     const lang = body?.language ?? "javascript";
     if (!body?.code || typeof body.code !== "string") {
@@ -69,7 +74,7 @@ export async function POST(req: NextRequest) {
       .join("\n");
 
     // --- BYOK: resolve the user's key (or fall back to the app's ZAI key) ---
-    const ai = await getAiClient(req);
+    const ai = await getAiClient(req, userId);
     const completion = await ai.chat.completions.create({
       messages: [
         { role: "assistant", content: SYSTEM_PROMPT },
