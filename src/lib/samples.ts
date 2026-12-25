@@ -1,4 +1,12 @@
-export type Language = "javascript" | "python" | "cpp" | "java" | "go" | "ruby" | "sql";
+export type Language =
+  | "javascript"
+  | "typescript"
+  | "python"
+  | "cpp"
+  | "java"
+  | "go"
+  | "ruby"
+  | "sql";
 
 export interface Sample {
   id: string;
@@ -10,6 +18,7 @@ export interface Sample {
 
 export const LANGUAGES: { id: Language; label: string; hint: string }[] = [
   { id: "javascript", label: "JavaScript", hint: "Runs in a real interpreter in your browser" },
+  { id: "typescript", label: "TypeScript", hint: "Transpiled locally to JavaScript, then interpreted step by step" },
   { id: "python", label: "Python", hint: "Real CPython runtime — genuine steps & output" },
   { id: "cpp", label: "C++", hint: "Real g++ compile + run, AI-inferred steps" },
   { id: "java", label: "Java", hint: "Real OpenJDK run, AI-inferred steps" },
@@ -222,6 +231,68 @@ def greet(name, times):
 
 result = greet("Ada", 3)
 print(result)`,
+  },
+  {
+    id: "ts-greet",
+    name: "Typed greeting",
+    description: "Type annotations, interfaces and a function with typed parameters",
+    language: "typescript",
+    code: `interface Person {
+  name: string;
+  age: number;
+}
+
+function greet(person: Person): string {
+  return "Hello, " + person.name + " (" + person.age + ")";
+}
+
+const ada: Person = { name: "Ada", age: 30 };
+console.log(greet(ada));`,
+  },
+  {
+    id: "ts-fizzbuzz",
+    name: "FizzBuzz",
+    description: "Loops + conditions with typed variables",
+    language: "typescript",
+    code: `for (let i = 1; i <= 15; i++) {
+  const out: string[] = [];
+  if (i % 3 === 0) out.push("Fizz");
+  if (i % 5 === 0) out.push("Buzz");
+  console.log(out.length ? out.join("") : String(i));
+}`,
+  },
+  {
+    id: "ts-sort",
+    name: "Array sort with types",
+    description: "Typed array, arrow function and .sort()",
+    language: "typescript",
+    code: `const numbers: number[] = [5, 1, 4, 2, 8];
+
+numbers.sort((a: number, b: number) => a - b);
+
+console.log(numbers);`,
+  },
+  {
+    id: "ts-class",
+    name: "Class with types",
+    description: "Class, constructor, methods and `new`",
+    language: "typescript",
+    code: `class Counter {
+  private count: number = 0;
+
+  increment(): void {
+    this.count += 1;
+  }
+
+  get value(): number {
+    return this.count;
+  }
+}
+
+const c = new Counter();
+c.increment();
+c.increment();
+console.log(c.value);`,
   },
   {
     id: "cpp-fibonacci",
