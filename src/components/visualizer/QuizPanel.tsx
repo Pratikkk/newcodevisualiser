@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { postJsonSafe } from "@/lib/safe-json-fetch";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -25,6 +24,7 @@ import {
   scheduleLabel,
   type SrsCard,
 } from "@/lib/srs";
+import { aiQuizBrowser } from "@/lib/ai-browser";
 
 interface QuizQuestion {
   question: string;
@@ -51,6 +51,9 @@ export function QuizPanel({ code, language, output, onComplete, onReview, onRevi
   const [cards, setCards] = useState<Record<number, SrsCard>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [provider, setProvider] = useState<string>("openai");
+  const [baseUrl, setBaseUrl] = useState<string>("");
+  const [model, setModel] = useState<string>("");
   const [due, setDue] = useState<SrsCard[]>([]);
   const [reviewQs, setReviewQs] = useState<QuizQuestion[] | null>(null);
   const reportedRef = useRef(false);
@@ -69,13 +72,18 @@ export function QuizPanel({ code, language, output, onComplete, onReview, onRevi
     setReviewQs(null);
     reportedRef.current = false;
     try {
-      const { ok, data } = await postJsonSafe<{ error?: string; questions?: QuizQuestion[] }>("/api/quiz", {
+      const { questions, source } = await aiQuizBrowser({
         code,
         language,
         output,
+        provider,
+        baseUrl: baseUrl || null,
+        model: model || null,
       });
-      if (!ok) throw new Error(data.error || "Request failed");
-      setQuestions(data.questions);
+      setQuestions(questions);
+      if (source === "fallback") {
+        setError("No AI key configured — add one in Settings to use AI features.");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {

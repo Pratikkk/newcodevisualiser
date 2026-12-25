@@ -34,6 +34,7 @@ import {
 import { Bug, Key } from "lucide-react";
 import { VarHistory } from "@/components/visualizer/VarHistory";
 import { useToast } from "@/hooks/use-toast";
+import { aiAnalyzeBrowser } from "@/lib/ai-browser";
 import { FlowChartCanvas } from "@/components/visualizer/FlowChartCanvas";
 import { CodeEditor } from "@/components/visualizer/CodeEditor";
 import { AiTutorPanel } from "@/components/visualizer/AiTutorPanel";
@@ -353,54 +354,21 @@ interface AiTraceJobReply {
  *  25–60 s — impossible to fit in a single request). A transient poll
  *  failure (hiccup, HTML error page from a proxy) is retried — only the job
  *  lifecycle itself or the overall deadline end the loop. */
+/** Static-hosting stub — background AI trace jobs unavailable on GitHub Pages. */
 async function pollAiTraceJob(
   jobId: string,
   signal?: AbortSignal,
 ): Promise<AiTraceJobReply> {
-  const deadline = Date.now() + 240_000;
-  while (Date.now() < deadline) {
-    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    await new Promise((r) => setTimeout(r, 2_500));
-    try {
-      const res = await fetch(`/api/trace-ai?id=${encodeURIComponent(jobId)}`, { signal });
-      const data = (await res.json()) as AiTraceJobReply | null;
-      if (data && (data.status === "done" || data.status === "error" || data.status === "missing")) {
-        return data;
-      }
-    } catch (e) {
-      // aborted — propagate; any other poll hiccup just delays the next try
-      if (e instanceof DOMException && e.name === "AbortError") throw e;
-    }
-  }
-  return { status: "error", aiError: "AI trace timed out" };
+  throw new Error("Background AI trace jobs are unavailable on static hosting.");
 }
 
-/** POST JSON and parse the reply defensively. When a sandbox request outlives
- *  the preview gateway's ~60 s window, the gateway answers with an HTML error
- *  page — a naive res.json() then throws the cryptic "Unexpected token '<' …
- *  is not valid JSON". Parsing the text ourselves lets us surface a clear,
- *  actionable message instead. */
+/** Static-hosting stub — server-side execution unavailable on GitHub Pages. */
 async function postSandboxJson(
   url: string,
   payload: { code: string; language: string },
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; data: SandboxReply }> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-    signal,
-  });
-  const text = await res.text();
-  let data: SandboxReply;
-  try {
-    data = JSON.parse(text) as SandboxReply;
-  } catch {
-    throw new Error(
-      "The request did not finish in time — the server returned an error page instead of a result. Press Retry to run it again; the first run of a program is the slowest because the step trace must be built from scratch.",
-    );
-  }
-  return { ok: res.ok, data };
+  throw new Error("Server-side execution is unavailable on static hosting.");
 }
 
 export default function Home() {
@@ -453,6 +421,10 @@ export default function Home() {
   // step bookmarks: user-pinned steps (amber markers on the timeline)
   const [bookmarks, setBookmarks] = useState<Set<number>>(new Set());
   const [compareOpen, setCompareOpen] = useState(false);
+  // AI provider configuration for client-side AI calls (GitHub Pages static hosting)
+  const [aiProvider, setAiProvider] = useState<string>("openai");
+  const [aiBaseUrl, setAiBaseUrl] = useState<string>("");
+  const [aiModel, setAiModel] = useState<string>("");
 
   // ------------------------- collapsible panes -------------------------
   const [leftCollapsed, setLeftCollapsed] = useState(false);
@@ -603,119 +575,29 @@ export default function Home() {
   }, []);
 
   /** Map a background AI trace failure to a learner-appropriate message. */
-  const aiTraceFailureMessage = useCallback((raw: string, ranOk: boolean): string => {
-    return /401|403|token|auth/i.test(raw)
-      ? "The program compiled and ran successfully, but the AI step-trace service is temporarily unavailable, so the flowchart could not be built. Press Retry in a moment, or switch to JavaScript / Python / Ruby (they trace without AI) while it recovers."
-      : /timeout/i.test(raw) && ranOk
-        ? "Your program compiled and ran successfully — its real output is in the Output tab. Building the step trace took longer than the server's time budget, so it was cut off. Press Retry to try again."
-        : /network|fetch|timeout/i.test(raw)
-          ? "The AI step-trace service could not be reached. Press Retry to try building the flowchart again."
-          : ranOk
-            ? `Your program compiled and ran successfully — its real output is in the Output tab. Only the AI step-trace failed (${raw}). Press Retry to try building the flowchart again.`
-            : raw || "The runtime executed the program, but no step trace was produced";
+  /** Static-hosting replacement — C++ / Java / Go require a server sandbox.
+   *  Python and Ruby run client-side via WASM. */
+  const runStaticSandbox = useCallback(async (src: string, lang: string): Promise<never> => {
+    const unavailableMsg = {
+      cpp: "C++ execution requires a server sandbox — unavailable on static hosting. Use JavaScript, Python, or Ruby instead.",
+      java: "Java execution requires a server sandbox — unavailable on static hosting. Use JavaScript, Python, or Ruby instead.",
+      go: "Go execution requires a server sandbox — unavailable on static hosting. Use JavaScript, Python, or Ruby instead.",
+    }[lang];
+    throw new Error(unavailableMsg ?? "Server-side execution unavailable on static hosting.");
   }, []);
 
-  /** C++ / Java / Go: real compile + run in the sandboxed server runtime
-   *  (step traces are AI-inferred there and verified against real output);
-   *  the same endpoint doubles as the Python fallback if Pyodide cannot load. */
-  const runServerSandbox = useCallback(
-    async (src: string, lang: string, signal?: AbortSignal) => {
-      const { ok, data } = await postSandboxJson("/api/execute", { code: src, language: lang }, signal);
-      if (data.mode === "unavailable") {
-        // AI fallback — the UI clearly labels this as a simulation
-        const aiRes = await postSandboxJson("/api/analyze", { code: src, language: lang }, signal);
-        if (!aiRes.ok) {
-          throw new Error(typeof aiRes.data.error === "string" ? aiRes.data.error : "Analysis failed");
-        }
-        setResult(aiTraceToResult(aiRes.data.trace));
-        setExecInfo({ mode: "simulated", language: lang, limitations: data.limitations });
-      } else if (data.stage === "compile" && data.error && typeof data.error === "object") {
-        // the real compiler rejected the program — show its exact message
-        const compileErr = data.error as { message?: string; line?: number };
-        setExecInfo({
-          mode: "real",
-          language: lang,
-          runtime: data.runtime,
-          limitations: [
-            `The real ${lang === "cpp" ? "g++" : lang === "go" ? "Go" : "OpenJDK"} compiler rejected this program — the error below is the compiler's own message, not a guess.`,
-          ],
-        });
-        setResult({ parseError: { message: compileErr.message ?? "Compile error", line: compileErr.line ?? 0 } });
-      } else {
-        if (!ok) {
-          throw new Error(typeof data.error === "string" ? data.error : "Execution failed");
-        }
-        const ranOk = String(data.runtime || "").includes("(compiled + ran)");
-        if (data.traceJobId && !data.trace) {
-          // hybrid mode: the real output is already verified — show it right
-          // away so the learner is not left waiting on the AI; the step trace
-          // is built in the background and polled — each poll is a short GET,
-          // so slow recursion-heavy traces never hit the gateway's window
-          setExecInfo({
-            mode: data.mode === "hybrid" ? "hybrid" : "real",
-            language: lang,
-            runtime: data.runtime,
-            limitations: data.limitations,
-            stdout: data.stdout ?? "",
-            timedOut: !!data.timedOut,
-            truncated: !!data.truncated,
-          });
-          setWasmStatus("Building the step-by-step flowchart (AI) — recursion-heavy programs can take a couple of minutes…");
-          const job = await pollAiTraceJob(data.traceJobId, signal);
-          if (job.status === "missing") {
-            throw new Error(
-              ranOk
-                ? "Your program compiled and ran successfully — its real output is in the Output tab. The AI step-trace job expired before it was fetched. Press Retry to build the flowchart again."
-                : "The AI step-trace job could not be found. Press Retry.",
-            );
-          }
-          if (job.status === "error" || !job.trace) {
-            // execInfo stays as set above: the real output remains visible
-            // while the flowchart could not be built
-            throw new Error(aiTraceFailureMessage(String(job.aiError || ""), ranOk));
-          }
-          setExecInfo({
-            mode: data.mode === "hybrid" ? "hybrid" : "real",
-            language: lang,
-            runtime: data.runtime,
-            limitations: [
-              ...(data.limitations ?? []),
-              job.diverged
-                ? "The AI-inferred output DIVERGED from the real run — trust the real stdout shown in the Output tab."
-                : "The AI-inferred step trace matched the real run's stdout.",
-            ],
-            diverged: !!job.diverged,
-            stdout: data.stdout ?? "",
-            timedOut: !!data.timedOut,
-            truncated: !!data.truncated,
-          });
-          setResult(aiTraceToResult(job.trace));
-          return;
-        }
-        setExecInfo({
-          mode: data.mode === "hybrid" ? "hybrid" : "real",
-          language: lang,
-          runtime: data.runtime,
-          limitations: data.limitations,
-          diverged: !!data.diverged,
-          stdout: data.stdout ?? "",
-          timedOut: !!data.timedOut,
-          truncated: !!data.truncated,
-        });
-        if (data.trace) {
-          setResult(aiTraceToResult(data.trace));
-        } else {
-          // the real run succeeded but the AI step trace failed (outage, auth,
-          // rate limit, or cut off by the time budget) — the raw SDK error is
-          // useless to a learner, so explain what actually happened and what
-          // a retry will do
-          const raw = String(data.aiError || "");
-          throw new Error(aiTraceFailureMessage(raw, ranOk));
-        }
-      }
-    },
-    [aiTraceFailureMessage],
-  );
+  /** Client-side AI analysis for languages needing server-side simulation.
+   *  Replaces /api/analyze on GitHub Pages static hosting. */
+  const runAiAnalyzeStatic = useCallback(async (src: string, lang: string) => {
+    const { trace, source, provider } = await aiAnalyzeBrowser({
+      code: src,
+      language: lang,
+      provider: aiProvider,
+      baseUrl: aiBaseUrl || null,
+      model: aiModel || null,
+    });
+    return { trace, source, provider };
+  }, [aiProvider, aiBaseUrl, aiModel]);
 
   const visualize = useCallback(async (src: string, lang: string) => {
     // restart semantics: cancel any in-flight run, then start this one fresh
@@ -775,10 +657,19 @@ export default function Home() {
         if (doc) {
           applyRealTrace(doc, src, lang);
         } else {
-          // Pyodide could not load (CDN blocked?) — the server sandbox runs
-          // the very same real tracer natively
-          setWasmStatus("WebAssembly runtime unavailable — falling back to the server sandbox…");
-          await runServerSandbox(src, lang, signal);
+          // Pyodide could not load — fall back to AI simulation (client-side)
+          setWasmStatus("WebAssembly runtime unavailable — using AI simulation…");
+          const { trace, source } = await runAiAnalyzeStatic(src, lang);
+          setResult(aiTraceToResult(trace));
+          setExecInfo({
+            mode: "simulated",
+            language: lang,
+            source,
+            limitations: [
+              "The Python WebAssembly runtime (Pyodide) could not be loaded.",
+              "The trace below is AI-simulated and may deviate from exact Python semantics.",
+            ],
+          });
         }
       } else if (lang === "ruby") {
         // Real Ruby VM compiled to WebAssembly (ruby.wasm), traced with
@@ -790,18 +681,16 @@ export default function Home() {
         } catch (e) {
           if (e instanceof RubyWasmUnavailableError) {
             console.warn("Ruby WASM unavailable:", e.message);
-            // no runtime anywhere (WASM blocked, server has no Ruby either):
-            // AI simulation, clearly labeled as such
-            const aiRes = await postSandboxJson("/api/analyze", { code: src, language: lang }, signal);
-            if (!aiRes.ok) {
-              throw new Error(typeof aiRes.data.error === "string" ? aiRes.data.error : "Analysis failed");
-            }
-            setResult(aiTraceToResult(aiRes.data.trace));
+            // no runtime anywhere (WASM blocked): AI simulation, client-side
+            setWasmStatus("Using AI simulation for Ruby…");
+            const { trace, source } = await runAiAnalyzeStatic(src, lang);
+            setResult(aiTraceToResult(trace));
             setExecInfo({
               mode: "simulated",
               language: lang,
+              source,
               limitations: [
-                "The ruby.wasm WebAssembly runtime could not be loaded, and no Ruby runtime is installed on the server.",
+                "The ruby.wasm WebAssembly runtime could not be loaded.",
                 "The trace below is AI-simulated and may deviate from exact Ruby semantics — treat values and branch behavior as approximations.",
               ],
             });
@@ -810,8 +699,8 @@ export default function Home() {
           }
         }
       } else {
-        // C++ / Java / Go: real compile + run in the sandboxed server runtime
-        await runServerSandbox(src, lang, signal);
+        // C++ / Java / Go: not available on static hosting
+        await runStaticSandbox(src, lang);
       }
       setVizCode(src);
       award([{ type: "visualize", language: lang }]);
@@ -833,7 +722,7 @@ export default function Home() {
         setWasmStatus(null);
       }
     }
-  }, [award, applyRealTrace, runServerSandbox]);
+  }, [award, applyRealTrace, runStaticSandbox, runAiAnalyzeStatic]);
 
   /** Stop the in-flight run without starting a new one. */
   const cancelVisualize = useCallback(() => {

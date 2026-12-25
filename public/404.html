@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Code Visualizer</title>
+  <script>
+    // SPA fallback for GitHub Pages: redirect to the correct static route
+    const path = window.location.pathname;
+    // GitHub Pages serves 404.html for unknown routes. Redirect to index.html
+    // with the original path preserved so Next.js client-side routing can handle it.
+    const redirectUrl = window.location.origin + window.location.pathname + window.location.search;
+    // Try to serve the route directly if it exists as an index.html
+    // Otherwise fall back to the home page
+    window.location.replace("/");
+  </script>
+</head>
+<body>
+  <noscript><meta http-equiv="refresh" content="0; url=/" /></noscript>
+</body>
+</html>

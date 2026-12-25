@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { postJsonSafe } from "@/lib/safe-json-fetch";
 import { useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -15,6 +14,7 @@ import {
   formatTime,
   opsTier,
 } from "@/lib/complexity";
+import { aiComplexityBrowser } from "@/lib/ai-browser";
 
 const TIER_STYLES: Record<string, string> = {
   fast: "text-emerald-700 bg-emerald-50 border-emerald-200 dark:text-emerald-300 dark:bg-emerald-950/40 dark:border-emerald-900",
@@ -54,6 +54,9 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
   const [explanation, setExplanation] = useState("");
   const [explaining, setExplaining] = useState(false);
   const [explainError, setExplainError] = useState("");
+  const [provider, setProvider] = useState<string>("openai");
+  const [baseUrl, setBaseUrl] = useState<string>("");
+  const [model, setModel] = useState<string>("");
 
   const cls = complexityKey(report.estimate);
 
@@ -122,7 +125,7 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
     setExplainError("");
     setExplanation("");
     try {
-      const { ok, data } = await postJsonSafe<{ explanation?: string; error?: string }>("/api/complexity", {
+      const { explanation, source } = await aiComplexityBrowser({
         code,
         language,
         estimate: report.estimate,
@@ -130,9 +133,14 @@ export function ComplexityPanel({ code, language, report, runProgress = null, ex
         recursion: report.recursion,
         maxLoopDepth: report.maxLoopDepth,
         measured: report.measured,
+        provider,
+        baseUrl: baseUrl || null,
+        model: model || null,
       });
-      if (!ok || !data.explanation) throw new Error(data.error ?? "Failed");
-      setExplanation(data.explanation);
+      setExplanation(explanation);
+      if (source === "fallback") {
+        setExplainError("No AI key configured — add one in Settings to use AI features.");
+      }
     } catch (e) {
       setExplainError(e instanceof Error ? e.message : "Failed to generate explanation.");
     } finally {

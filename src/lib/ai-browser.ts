@@ -1,0 +1,620 @@
+// ---------------------------------------------------------------------------
+// Client-side AI service for GitHub Pages static hosting.
+//
+// Since GitHub Pages is static-only, we can't run server API routes. Instead,
+// the browser calls AI provider APIs directly using the user's BYOK key stored
+// in localStorage.
+//
+// Security note: Keys stored in localStorage are accessible to any JS running
+// on the page. This is inherent to client-only hosting. Users who want
+// server-side key encryption should use the full server deployment instead.
+// ---------------------------------------------------------------------------
+
+export type AiProvider = "openai" | "deepseek" | "google" | "anthropic" | "custom";
+
+export interface StoredAiKey {
+  id: string;
+  provider: string;
+  name: string | null;
+  keyPrefix: string | null;
+  baseUrl: string | null;
+  model: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiCompletionResult {
+  content: string;
+  provider: string;
+  source: "user" | "fallback";
+}
+
+const STORAGE_KEY = "cv_ai_keys_v1";
+const FALLBACK_NOTICE =
+  "No AI key configured. Add your API key in Settings to use AI features (explain, quiz, complexity).";
+
+/** Simple obfuscation for localStorage — not real security, just casual
+ *  deterrence against casual inspection. Client-side hosting cannot provide
+ *  at-rest encryption for keys. */
+function obfuscate(s: string): string {
+  return btoa(unescape(encodeURIComponent(s)));
+}
+
+function deobfuscate(s: string): string {
+  return decodeURIComponent(escape(atob(s)));
+}
+
+/** List stored AI keys from localStorage (metadata only — no plaintext keys). */
+export function listAiKeysBrowser(): StoredAiKey[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { keys: StoredAiKey[] };
+    return parsed.keys ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** Store (upsert) an AI key in localStorage. The plaintext key is obfuscated. */
+export function upsertAiKeyBrowser(args: {
+  provider: string;
+  apiKey: string;
+  name?: string | null;
+  baseUrl?: string | null;
+  model?: string | null;
+}): StoredAiKey {
+  if (typeof window === "undefined") {
+    throw new Error("localStorage not available");
+  }
+  const id = args.name
+    ? `${args.provider}-${args.name.replace(/\s+/g, "-").toLowerCase()}`
+    : `${args.provider}-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+
+  const now = new Date().toISOString();
+  const keyPrefix = args.apiKey.slice(0, 4) + "…" + args.apiKey.slice(-4);
+
+  const existing = listAiKeysBrowser();
+  const idx = existing.findIndex((k) => k.id === id);
+  const entry: StoredAiKey = {
+    id,
+    provider: args.provider,
+    name: args.name ?? null,
+    keyPrefix,
+    baseUrl: args.baseUrl ?? null,
+    model: args.model ?? null,
+    createdAt: idx >= 0 ? existing[idx].createdAt : now,
+    updatedAt: now,
+  };
+  const next = idx >= 0 ? [...existing] : [...existing];
+  if (idx >= 0) next[idx] = entry;
+  else next.push(entry);
+
+  // Store the plaintext key separately, keyed by id (obfuscated).
+  const raw = localStorage.getItem(STORAGE_KEY);
+  const parsed = raw ? JSON.parse(raw) : { keys: [] as StoredAiKey[], secrets: {} as Record<string, string> };
+  parsed.keys = next;
+  parsed.secrets = parsed.secrets ?? {};
+  parsed.secrets[id] = obfuscate(args.apiKey);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+  return entry;
+}
+
+/** Delete an AI key from localStorage. */
+export function deleteAiKeyBrowser(id: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { keys: StoredAiKey[]; secrets: Record<string, string> };
+    parsed.keys = parsed.keys.filter((k) => k.id !== id);
+    delete parsed.secrets[id];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+  } catch {}
+}
+
+/** Retrieve the plaintext key for a stored key id. Returns null if not found. */
+export function getAiKeyPlaintextBrowser(id: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { secrets: Record<string, string> };
+    const secret = parsed?.secrets?.[id];
+    if (!secret) return null;
+    return deobfuscate(secret);
+  } catch {
+    return null;
+  }
+}
+
+/** Provider base URLs and default models. */
+const PROVIDER_CONFIG: Record<string, { baseUrl: string; defaultModel: string; chatPath: string }> = {
+  openai: { baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o-mini", chatPath: "/chat/completions" },
+  deepseek: { baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat", chatPath: "/chat/completions" },
+  google: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", defaultModel: "gemini-1.5-flash", chatPath: "" }, // handled separately
+  anthropic: { baseUrl: "https://api.anthropic.com/v1", defaultModel: "claude-3-haiku-20240307", chatPath: "/messages" }, // handled separately
+  custom: { baseUrl: "", defaultModel: "", chatPath: "/chat/completions" },
+};
+
+/** Call an OpenAI-compatible provider directly from the browser. */
+async function callOpenAiCompatible(
+  apiKey: string,
+  baseUrl: string,
+  model: string,
+  messages: { role: string; content: string }[],
+  chatPath: string,
+): Promise<string> {
+  const url = baseUrl.replace(/\/$/, "") + chatPath;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      stream: false,
+      temperature: 0.7,
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`AI provider returned ${res.status}: ${text.slice(0, 300)}`);
+  }
+
+  const data = await res.json();
+  const choice = data.choices?.[0];
+  if (choice?.message?.content) return choice.message.content;
+  if (data.candidates?.[0]?.content?.parts?.[0]?.text) return data.candidates[0].content.parts[0].text;
+  throw new Error("AI provider returned no content");
+}
+
+/** Resolve the AI key to use. Priority: transient key passed in, then stored key, then fallback notice. */
+export async function getBrowserAiKey(
+  provider: string,
+  baseUrl?: string | null,
+  model?: string | null,
+  transientKey?: string,
+): Promise<{ apiKey: string; baseUrl: string; model: string; source: "user" | "fallback"; keyPrefix: string } | null> {
+  // 1) Transient key (passed directly, never stored)
+  if (transientKey) {
+    return {
+      apiKey: transientKey,
+      baseUrl: baseUrl ?? "",
+      model: model ?? "default",
+      source: "user",
+      keyPrefix: transientKey.slice(0, 4) + "…" + transientKey.slice(-4),
+    };
+  }
+
+  // 2) Stored key in localStorage
+  const keys = listAiKeysBrowser();
+  const key = keys.find((k) => k.provider === provider);
+  if (key) {
+    const plaintext = getAiKeyPlaintextBrowser(key.id);
+    if (plaintext) {
+      return {
+        apiKey: plaintext,
+        baseUrl: key.baseUrl ?? "",
+        model: key.model ?? "default",
+        source: "user",
+        keyPrefix: key.keyPrefix ?? plaintext.slice(0, 4) + "…" + plaintext.slice(-4),
+      };
+    }
+  }
+
+  // 3) No key available
+  return null;
+}
+
+/** Generate an AI explanation for a program (client-side, replaces /api/explain). */
+export async function aiExplainBrowser({
+  code,
+  language,
+  mode,
+  stepDesc,
+  stepIndex,
+  totalSteps,
+  nodeKind,
+  nodeLabel,
+  vars,
+  output,
+  provider,
+  baseUrl,
+  model,
+  transientKey,
+}: {
+  code: string;
+  language: string;
+  mode: "overview" | "step";
+  stepDesc?: string;
+  stepIndex?: number;
+  totalSteps?: number;
+  nodeKind?: string;
+  nodeLabel?: string;
+  vars?: { name: string; value: string; scope: string }[];
+  output?: string[];
+  provider?: string;
+  baseUrl?: string | null;
+  model?: string | null;
+  transientKey?: string;
+}): Promise<{ explanation: string; source: string; provider: string }> {
+  const resolved = await getBrowserAiKey(provider ?? "openai", baseUrl, model, transientKey);
+  if (!resolved) {
+    throw new Error(FALLBACK_NOTICE);
+  }
+
+  const langLabel = language || "JavaScript";
+  const systemPrompt = `You are an expert programming tutor inside an interactive code visualizer app.
+The user writes ${langLabel} and watches it execute step by step on a flowchart.
+Explain concepts clearly for a learner: use short paragraphs, bullet points, and concrete variable values.
+Use Markdown. Never invent variables or behavior that is not in the provided data. Keep answers under 250 words.`;
+
+  let userContent: string;
+  if (mode === "step") {
+    userContent = [
+      `Explain ONE execution step of this ${langLabel} program to a learner.`,
+      "",
+      "```",
+      code,
+      "```",
+      "",
+      `Current step (step ${stepIndex ?? "?"} of ${totalSteps ?? "?"}): ${stepDesc ?? ""}`,
+      nodeKind ? `Flowchart node type: ${nodeKind}` : "",
+      nodeLabel ? `Flowchart node: ${nodeLabel}` : "",
+      vars && vars.length > 0 ? `Variables right now: ${vars.map((v) => `${v.name}=${v.value}`).join(", ")}` : "Variables right now: none",
+      output && output.length > 0 ? `Console output so far: ${output.join(" | ")}` : "",
+      "",
+      "Explain what happens in this step and why, referencing the actual values. Be concise.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  } else {
+    userContent = [
+      "Explain this program for a learner who is about to step through it visually.",
+      "",
+      "```",
+      code,
+      "```",
+      "",
+      "Cover, concisely:",
+      `1. What the ${langLabel} program does overall (with the expected final output).`,
+      "2. A short walkthrough of the main flow / control structures.",
+      "3. One interesting thing to watch for while stepping through the visualization.",
+    ].join("\n");
+  }
+
+  const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
+  const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
+  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+
+  const content = await callOpenAiCompatible(
+    resolved.apiKey,
+    base,
+    modelName,
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+    cfg?.chatPath ?? "/chat/completions",
+  );
+
+  return {
+    explanation: content,
+    source: resolved.source,
+    provider: resolved.provider === "custom" ? "custom" : resolved.provider,
+  };
+}
+
+/** Generate a complexity explanation (client-side, replaces /api/complexity). */
+export async function aiComplexityBrowser({
+  code,
+  language,
+  estimate,
+  basis,
+  recursion,
+  maxLoopDepth,
+  measured,
+  provider,
+  baseUrl,
+  model,
+  transientKey,
+}: {
+  code: string;
+  language: string;
+  estimate?: string | null;
+  basis?: string;
+  recursion?: string | null;
+  maxLoopDepth?: number;
+  measured?: { steps: number; calls: number; maxCallDepth: number; uniqueLines: number };
+  provider?: string;
+  baseUrl?: string | null;
+  model?: string | null;
+  transientKey?: string;
+}): Promise<{ explanation: string; source: string; provider: string }> {
+  const resolved = await getBrowserAiKey(provider ?? "openai", baseUrl, model, transientKey);
+  if (!resolved) {
+    throw new Error(FALLBACK_NOTICE);
+  }
+
+  const langLabel = language || "JavaScript";
+  const systemPrompt = `You are an expert algorithms tutor inside an interactive code visualizer app.
+The user wrote a ${langLabel} program and the app produced a static time-complexity estimate for it.
+Explain Big-O notation concepts clearly for a learner. Use Markdown. Keep answers under 220 words.
+Never invent behavior that is not in the provided data. If the static estimate may be wrong
+(e.g. the loop bound doesn't scale with input), say so honestly and give the more accurate class.`;
+
+  const userContent = [
+    "Explain the time complexity of this program for a learner.",
+    "",
+    "```",
+    code,
+    "```",
+    "",
+    `Static estimate: ${estimate ?? "unknown"}`,
+    basis ? `Why the app estimated this: ${basis}` : "",
+    recursion ? `Recursion detected: ${recursion}` : "",
+    maxLoopDepth !== undefined ? `Max loop nesting depth: ${maxLoopDepth}` : "",
+    measured
+      ? `Measured on the current run: ${measured.steps} steps, ${measured.calls} function calls, max call depth ${measured.maxCallDepth}.`
+      : "",
+    "",
+    "Cover, concisely:",
+    "1. Why this program has this complexity class (point at the actual loops / recursion).",
+    "2. How the work grows when the input gets 10x bigger.",
+    "3. One concrete way to improve it (if any).",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
+  const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
+  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+
+  const content = await callOpenAiCompatible(
+    resolved.apiKey,
+    base,
+    modelName,
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+    cfg?.chatPath ?? "/chat/completions",
+  );
+
+  return {
+    explanation: content,
+    source: resolved.source,
+    provider: resolved.provider === "custom" ? "custom" : resolved.provider,
+  };
+}
+
+/** Generate a quiz (client-side, replaces /api/quiz). */
+export async function aiQuizBrowser({
+  code,
+  language,
+  output,
+  provider,
+  baseUrl,
+  model,
+  transientKey,
+}: {
+  code: string;
+  language: string;
+  output?: string[];
+  provider?: string;
+  baseUrl?: string | null;
+  model?: string | null;
+  transientKey?: string;
+}): Promise<{ questions: unknown[]; source: string; provider: string }> {
+  const resolved = await getBrowserAiKey(provider ?? "openai", baseUrl, model, transientKey);
+  if (!resolved) {
+    throw new Error(FALLBACK_NOTICE);
+  }
+
+  const langLabel = language || "JavaScript";
+  const systemPrompt = `You are a programming teacher that generates multiple-choice quizzes to test whether a student can mentally trace a program.
+
+Respond with ONLY one valid JSON array (no markdown fences, no commentary) in this exact shape:
+[
+  {
+    "question": "What does the program print as its first line of output?",
+    "options": ["3", "6", "0", "12"],
+    "answer": 0,
+    "explanation": "sum starts at 0 and the loop adds 3 on the first iteration..."
+  }
+]
+
+RULES:
+- Generate exactly 5 questions.
+- Each question has exactly 4 options and exactly one correct "answer" (0-based index into options).
+- Mix question types: predict a specific output line, predict the final value of a variable, how many times a loop runs, which branch executes, and what a key line does.
+- Questions must be answerable purely by reading and tracing the given code. Never reference things not in the code.
+- Options must be plausible: include common tracing mistakes (off-by-one, wrong branch, swapped values).
+- "explanation" is 1-3 sentences, concrete, mentions actual values from the trace.
+- Vary the correct answer index across questions (do not always make it 0).
+- Keep questions and options short (question under 120 chars, each option under 40 chars).
+- If the code is trivial or invalid, still return 5 questions about whatever traceable behavior exists.`;
+
+  const userContent = [
+    `Language: ${langLabel}`,
+    output && output.length > 0 ? `Program output (for your reference):\n${output.slice(0, 40).map((l, i) => `${i + 1}. ${l}`).join("\n")}` : "",
+    "",
+    "Generate the quiz JSON array for this program:",
+    "",
+    "```",
+    code,
+    "```",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
+  const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
+  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+
+  const content = await callOpenAiCompatible(
+    resolved.apiKey,
+    base,
+    modelName,
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+    cfg?.chatPath ?? "/chat/completions",
+  );
+
+  // Parse the JSON array from the response
+  let raw = content.trim();
+  raw = raw.replace(/```json/gi, "```").trim();
+  const start = raw.indexOf("[");
+  const end = raw.lastIndexOf("]");
+  let parsed: unknown[];
+  if (start >= 0 && end > start) {
+    try {
+      parsed = JSON.parse(raw.slice(start, end + 1));
+    } catch {
+      throw new Error("AI returned malformed quiz JSON. Please try again.");
+    }
+  } else {
+    throw new Error("AI returned an unparseable quiz");
+  }
+
+  return {
+    questions: parsed,
+    source: resolved.source,
+    provider: resolved.provider === "custom" ? "custom" : resolved.provider,
+  };
+}
+
+/** Simulate program execution into a visualization trace (client-side, replaces /api/analyze).
+ *  This uses a local deterministic interpreter for JavaScript. For other languages,
+ *  it returns an error indicating server-side execution is needed. */
+export async function aiAnalyzeBrowser({
+  code,
+  language,
+  provider,
+  baseUrl,
+  model,
+  transientKey,
+}: {
+  code: string;
+  language: string;
+  provider?: string;
+  baseUrl?: string | null;
+  model?: string | null;
+  transientKey?: string;
+}): Promise<{ trace: unknown; source: string; provider: string }> {
+  // JavaScript can be simulated locally using the existing interpreter.
+  if (language === "javascript") {
+    const { compileAndTrace } = await import("@/lib/interpreter");
+    const result = compileAndTrace(code);
+    return {
+      trace: result,
+      source: "local",
+      provider: "javascript-interpreter",
+    };
+  }
+
+  // For other languages, we need the AI to simulate. Use the BYOK key.
+  const resolved = await getBrowserAiKey(provider ?? "openai", baseUrl, model, transientKey);
+  if (!resolved) {
+    throw new Error(FALLBACK_NOTICE);
+  }
+
+  // Build the same prompt used by ai-analyze.ts server-side
+  const AI_LANGUAGES: Record<string, string> = {
+    python: "Python",
+    cpp: "C++",
+    java: "Java",
+    go: "Go",
+    ruby: "Ruby",
+  };
+  const langLabel = AI_LANGUAGES[language] ?? language;
+
+  const SYSTEM_PROMPT = `You are a deterministic code simulator that converts a program into a machine-readable visualization trace, like a debugger stepping through every statement. You simulate the program EXACTLY — never guess or invent behavior.
+Respond with ONLY one valid JSON object (no markdown fences, no commentary) with this exact shape:
+{
+  "steps": [{"nodeId":"n2","desc":"sum = 0","line":2,"vars":[{"name":"sum","value":"0","scope":"global"}],"output":"5"}],
+  "nodes": [{"id":"n1","kind":"start","label":"START","line":1,"col":0,"row":0,"section":"main"}],
+  "edges": [{"id":"e1","from":"n1","to":"n2","kind":"main"}]
+}
+
+- kind is one of: start, end, process, decision, io, return, break, continue, join.
+- Layout grid: col 0 is the main vertical column; loop bodies and if branches go at col+1; nested structures at col+2; row increments by 1 per level.
+- NODES ARE STATIC PROGRAM STRUCTURE: exactly ONE node per source statement.
+- A typical program needs 10-25 nodes. HARD LIMIT: max 25 nodes total.
+- The main section "main" has a "start" node (label START) and an "end" node (label END).
+- For a for loop: one process node for the init, one decision node for the condition, one process node for the update, plus body nodes. Back edges from body/update to the condition use kind "loop".
+- decision nodes get two outgoing edges: kind "main" with label "true", and kind "false" with label "false".
+- print / cout / printf statements become "io" nodes.
+- return / break / continue statements get their own node kinds.
+- Keep labels short: the actual code text of that statement (max ~30 chars).
+
+- kind is one of: main, false, loop, break.
+- Every edge must connect two existing node ids.
+- Edges out of a decision use label "true" / "false".
+
+- Simulate execution in order. Each step references a node and describes what happens.
+- "vars" lists ONLY the variables whose value CHANGED at this step.
+- "output" (string) appears ONLY on the step that prints, containing exactly the printed line.
+- Include one step per statement execution, including each condition check of every loop iteration.
+- RECURSION BUDGET: for a recursive function, simulate at most its first 3 calls.
+- HARD LIMIT: max 35 steps.
+- Keep "desc" and "label" short (max ~25 chars).
+- NEVER put a raw double-quote character inside a JSON string value.
+- If the code has a syntax error, respond with: {"nodes":[],"edges":[],"steps":[],"error":{"message":"<brief error>","line":N}}`;
+
+  const userContent = [
+    `Language: ${langLabel}`,
+    "",
+    "",
+    "Produce the visualization trace JSON for this program. Simulate it exactly.",
+    "",
+    "```",
+    code,
+    "```",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const cfg = PROVIDER_CONFIG[resolved.provider === "custom" ? "custom" : resolved.provider];
+  const base = resolved.baseUrl ?? cfg?.baseUrl ?? "https://api.openai.com/v1";
+  const modelName = resolved.model === "default" ? cfg?.defaultModel ?? "gpt-4o-mini" : resolved.model;
+
+  const content = await callOpenAiCompatible(
+    resolved.apiKey,
+    base,
+    modelName,
+    [
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: userContent },
+    ],
+    cfg?.chatPath ?? "/chat/completions",
+  );
+
+  // Parse the JSON object from the response
+  let raw = content.trim();
+  raw = raw.replace(/```json/gi, "```").trim();
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    throw new Error("AI returned an unparseable trace");
+  }
+  let trace: unknown;
+  try {
+    trace = JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    throw new Error("AI returned malformed trace JSON. Please try again.");
+  }
+
+  return {
+    trace,
+    source: resolved.source,
+    provider: resolved.provider === "custom" ? "custom" : resolved.provider,
+  };
+}

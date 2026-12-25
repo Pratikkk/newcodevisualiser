@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Sparkles, GraduationCap, Loader2, AlertCircle, Footprints, BookOpen } from "lucide-react";
 import ReactMarkdown from "react-markdown";
-import { postJsonSafe } from "@/lib/safe-json-fetch";
+import { aiExplainBrowser } from "@/lib/ai-browser";
 
 interface VarSnapshot {
   name: string;
@@ -32,15 +32,18 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
   const [stepExplain, setStepExplain] = useState<string>("");
   const [loading, setLoading] = useState<"overview" | "step" | null>(null);
   const [error, setError] = useState<string>("");
+  const [provider, setProvider] = useState<string>("openai");
+  const [baseUrl, setBaseUrl] = useState<string>("");
+  const [model, setModel] = useState<string>("");
 
   const ask = async (mode: "overview" | "step") => {
     setLoading(mode);
     setError("");
     try {
-      const { ok, data } = await postJsonSafe<{ error?: string; explanation?: string }>("/api/explain", {
-        mode,
+      const { explanation, source, provider: prov } = await aiExplainBrowser({
         code,
         language,
+        mode,
         stepDesc,
         stepIndex,
         totalSteps,
@@ -48,14 +51,19 @@ export function AiTutorPanel({ code, language = "javascript", stepDesc, stepInde
         nodeLabel,
         vars,
         output,
+        provider,
+        baseUrl: baseUrl || null,
+        model: model || null,
       });
-      if (!ok) throw new Error(data.error || "Request failed");
       if (mode === "overview") {
-        setOverview(data.explanation);
+        setOverview(explanation);
         setStepExplain("");
       } else {
-        setStepExplain(data.explanation);
+        setStepExplain(explanation);
         setOverview("");
+      }
+      if (source === "fallback") {
+        setError("No AI key configured — add one in Settings to use AI features.");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
