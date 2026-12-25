@@ -216,6 +216,167 @@ export const SQL_CHALLENGES: SqlChallenge[] = [
     expectedColumns: ["course_id", "avg_grade"],
     expectedRows: [[101, 8.33], [103, 9]],
   },
+  {
+    id: "ch-insert",
+    title: "Add a new student",
+    difficulty: "easy",
+    prompt:
+      "Insert a new student: id 6, name 'Satoshi', age 24, city 'Tokyo'. Then show all students to confirm.",
+    hints: [
+      "INSERT INTO students VALUES (6, 'Satoshi', 24, 'Tokyo'); adds the row.",
+      "Follow it with SELECT * FROM students; to see the full table including the new row.",
+    ],
+    solution: "INSERT INTO students VALUES (6, 'Satoshi', 24, 'Tokyo');\nSELECT * FROM students;",
+    expectedColumns: ["id", "name", "age", "city"],
+    expectedRows: [
+      [1, "Ada", 19, "London"],
+      [2, "Grace", 22, "Berlin"],
+      [3, "Linus", 20, "Oslo"],
+      [4, "Marie", 23, "Paris"],
+      [5, "Alan", 21, "London"],
+      [6, "Satoshi", 24, "Tokyo"],
+    ],
+    ordered: true,
+  },
+  {
+    id: "ch-update",
+    title: "Change a student's city",
+    difficulty: "easy",
+    prompt:
+      "Alan moved from London to Berlin. Update his city, then show all students to confirm.",
+    hints: [
+      "UPDATE students SET city = 'Berlin' WHERE id = 5; changes Alan's row.",
+      "Always include a WHERE clause — without it, every row would be rewritten.",
+    ],
+    solution: "UPDATE students SET city = 'Berlin' WHERE id = 5;\nSELECT * FROM students ORDER BY id;",
+    expectedColumns: ["id", "name", "age", "city"],
+    expectedRows: [
+      [1, "Ada", 19, "London"],
+      [2, "Grace", 22, "Berlin"],
+      [3, "Linus", 20, "Oslo"],
+      [4, "Marie", 23, "Paris"],
+      [5, "Alan", 21, "Berlin"],
+    ],
+    ordered: true,
+  },
+  {
+    id: "ch-delete",
+    title: "Remove a student",
+    difficulty: "easy",
+    prompt:
+      "Delete the student with id 5 (Alan), then show the remaining students.",
+    hints: [
+      "DELETE FROM students WHERE id = 5; removes Alan's row.",
+      "Without the WHERE clause, every row would be deleted — always include it.",
+    ],
+    solution: "DELETE FROM students WHERE id = 5;\nSELECT * FROM students ORDER BY id;",
+    expectedColumns: ["id", "name", "age", "city"],
+    expectedRows: [
+      [1, "Ada", 19, "London"],
+      [2, "Grace", 22, "Berlin"],
+      [3, "Linus", 20, "Oslo"],
+      [4, "Marie", 23, "Paris"],
+    ],
+    ordered: true,
+  },
+  {
+    id: "ch-like",
+    title: "Names starting with A",
+    difficulty: "easy",
+    prompt:
+      "Show the names of students whose name starts with the letter 'A'.",
+    hints: [
+      "LIKE does pattern matching. '%' matches any sequence of characters.",
+      "WHERE name LIKE 'A%' means 'starts with A'.",
+    ],
+    solution: "SELECT name FROM students WHERE name LIKE 'A%' ORDER BY name;",
+    expectedColumns: ["name"],
+    expectedRows: [["Ada"], ["Alan"]],
+    ordered: true,
+  },
+  {
+    id: "ch-in",
+    title: "Students in London or Paris",
+    difficulty: "easy",
+    prompt:
+      "Show the names of students whose city is either 'London' or 'Paris'.",
+    hints: [
+      "IN (...) checks whether a value matches any item in a list.",
+      "WHERE city IN ('London', 'Paris') is shorter than two OR conditions.",
+    ],
+    solution: "SELECT name FROM students WHERE city IN ('London', 'Paris') ORDER BY name;",
+    expectedColumns: ["name"],
+    expectedRows: [["Ada"], ["Alan"], ["Marie"]],
+    ordered: true,
+  },
+  {
+    id: "ch-is-null",
+    title: "Students without enrollments",
+    difficulty: "medium",
+    prompt:
+      "Find students who have no enrollment at all — their grade should be NULL.",
+    hints: [
+      "LEFT JOIN keeps every student, padding missing enrollments with NULLs.",
+      "Then filter with WHERE enrollments.grade IS NULL to keep only unmatched rows.",
+    ],
+    solution:
+      "SELECT students.name FROM students LEFT JOIN enrollments ON students.id = enrollments.student_id WHERE enrollments.grade IS NULL;",
+    expectedColumns: ["name"],
+    expectedRows: [["Alan"]],
+  },
+  {
+    id: "ch-constraint",
+    title: "Duplicate key rejected",
+    difficulty: "medium",
+    prompt:
+      "Try to insert another student with id 1 (Ada's id). The PRIMARY KEY constraint should reject it.",
+    hints: [
+      "INSERT INTO students VALUES (1, 'Duplicate', 99, 'Nowhere'); will fail.",
+      "PRIMARY KEY means each id must be unique — the engine throws a constraint error.",
+    ],
+    solution: "INSERT INTO students VALUES (1, 'Duplicate', 99, 'Nowhere');",
+    expectedColumns: [],
+    expectedRows: [],
+  },
+  {
+    id: "ch-three-join",
+    title: "Full course roster",
+    difficulty: "hard",
+    prompt:
+      "Show each enrollment with the student's name, the course title, and the grade — all three tables joined together.",
+    hints: [
+      "Chain two JOINs: students → enrollments → courses.",
+      "students.id = enrollments.student_id, then enrollments.course_id = courses.id.",
+    ],
+    solution:
+      "SELECT students.name, courses.title, enrollments.grade FROM students JOIN enrollments ON students.id = enrollments.student_id JOIN courses ON enrollments.course_id = courses.id ORDER BY students.name, courses.title;",
+    expectedColumns: ["name", "title", "grade"],
+    expectedRows: [
+      ["Ada", "Algorithms", 8],
+      ["Ada", "Databases", 9],
+      ["Grace", "Databases", 10],
+      ["Linus", "Algorithms", 7],
+      ["Linus", "Networks", 9],
+      ["Marie", "Databases", 6],
+    ],
+    ordered: true,
+  },
+  {
+    id: "ch-enrollment-count",
+    title: "Enrollments per course",
+    difficulty: "medium",
+    prompt:
+      "For each course, show the course title and how many students are enrolled.",
+    hints: [
+      "Join courses with enrollments, then GROUP BY courses.title.",
+      "COUNT(*) counts the enrollment rows per course.",
+    ],
+    solution:
+      "SELECT courses.title, COUNT(*) AS n FROM courses JOIN enrollments ON courses.id = enrollments.course_id GROUP BY courses.title ORDER BY courses.title;",
+    expectedColumns: ["title", "n"],
+    expectedRows: [["Algorithms", 2], ["Databases", 3], ["Networks", 1]],
+    ordered: true,
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -338,5 +499,33 @@ export const CHEAT_SHEET: CheatEntry[] = [
     syntax: "CREATE TABLE t (id INT PRIMARY KEY, email TEXT UNIQUE);",
     why: "PRIMARY KEY makes each row uniquely identifiable — duplicates are rejected. UNIQUE forbids repeated values in a column. REFERENCES links a column to another table (a foreign key).",
     example: `CREATE TABLE users (id INT PRIMARY KEY, email TEXT UNIQUE);\nINSERT INTO users VALUES (1, 'a@x.com');\n-- try inserting the same id or email again to see the constraint fire`,
+  },
+  {
+    id: "like",
+    title: "LIKE — pattern matching",
+    syntax: "WHERE col LIKE 'pattern%';",
+    why: "LIKE matches text against a pattern. '%' matches any sequence of characters, '_' matches exactly one character. Case-insensitive in this engine.",
+    example: `CREATE TABLE s (name TEXT);\nINSERT INTO s VALUES ('Ada'), ('Alan'), ('Grace');\nSELECT name FROM s WHERE name LIKE 'A%';  -- Ada, Alan\nSELECT name FROM s WHERE name LIKE '%a%'; -- Ada, Alan, Grace`,
+  },
+  {
+    id: "in-operator",
+    title: "IN — match any value in a list",
+    syntax: "WHERE col IN (v1, v2, ...);",
+    why: "IN checks whether a column equals any value in a parenthesized list. Shorter than chaining OR conditions.",
+    example: `CREATE TABLE s (name TEXT, city TEXT);\nINSERT INTO s VALUES ('Ada', 'London'), ('Grace', 'Berlin'), ('Alan', 'London');\nSELECT name FROM s WHERE city IN ('London', 'Paris');`,
+  },
+  {
+    id: "is-null",
+    title: "IS NULL — find missing values",
+    syntax: "WHERE col IS NULL;",
+    why: "IS NULL finds rows where a column has no value. Use IS NOT NULL for the opposite. Never use = NULL — it never matches.",
+    example: `CREATE TABLE e (id INT, grade INT);\nINSERT INTO e VALUES (1, 9), (2, NULL);\nSELECT id FROM e WHERE grade IS NULL;  -- id 2`,
+  },
+  {
+    id: "constraint-violation",
+    title: "Constraint violations — PRIMARY KEY / UNIQUE",
+    syntax: "INSERT INTO t VALUES (...);  -- fails if key already exists",
+    why: "PRIMARY KEY forbids duplicate ids. UNIQUE forbids duplicate values in a column. The engine throws a clear error when you violate one.",
+    example: `CREATE TABLE u (id INT PRIMARY KEY, email TEXT UNIQUE);\nINSERT INTO u VALUES (1, 'a@x.com');\nINSERT INTO u VALUES (1, 'b@x.com');  -- error: duplicate id\nINSERT INTO u VALUES (2, 'a@x.com');  -- error: duplicate email`,
   },
 ];
