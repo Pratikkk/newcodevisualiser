@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { getAiClient } from "@/lib/ai-client";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -75,8 +75,10 @@ Use Markdown. Never invent variables or behavior that is not in the provided dat
       ].join("\n");
     }
 
-    const zai = await ZAI.create();
-    const completion = await zai.chat.completions.create({
+    // --- BYOK: resolve the user's key (or fall back to the app's ZAI key) ---
+    const ai = await getAiClient(req);
+
+    const completion = await ai.chat.completions.create({
       messages: [
         { role: "assistant", content: systemPrompt },
         { role: "user", content: userContent },
@@ -88,7 +90,13 @@ Use Markdown. Never invent variables or behavior that is not in the provided dat
     if (!explanation || !explanation.trim()) {
       return NextResponse.json({ error: "Empty response from AI" }, { status: 502 });
     }
-    return NextResponse.json({ explanation });
+
+    // Lightweight audit signal — tell the client whose key was used (never the key itself).
+    const res = NextResponse.json({ explanation, aiSource: ai.source, aiProvider: ai.provider });
+    if (ai.keyPrefix) {
+      res.headers.set("x-ai-key-prefix", ai.keyPrefix);
+    }
+    return res;
   } catch (err) {
     console.error("explain error:", err);
     return NextResponse.json({ error: "Failed to generate explanation. Please try again." }, { status: 500 });
