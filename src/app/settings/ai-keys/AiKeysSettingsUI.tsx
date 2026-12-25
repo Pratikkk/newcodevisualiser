@@ -24,6 +24,7 @@ import {
 const PROVIDERS: { value: string; label: string; baseUrl: string; model: string }[] = [
   { value: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
   { value: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  { value: "nvidia-nim", label: "NVIDIA NIM", baseUrl: "https://integrate.api.nvidia.com/v1", model: "" },
   { value: "custom", label: "Custom OpenAI-compatible API", baseUrl: "", model: "" },
 ];
 
@@ -119,7 +120,11 @@ export default function AiKeysSettingsUI() {
         <div>
           <CardTitle className="text-lg">AI Keys (Bring Your Own Key)</CardTitle>
           <CardDescription>
-            Add an OpenAI, DeepSeek, or OpenAI-compatible provider key for AI explanations, quizzes, and analysis.
+            Add an OpenAI, DeepSeek, NVIDIA NIM, or OpenAI-compatible provider key for AI explanations, quizzes, and analysis.
+            {" "}Create NVIDIA NIM keys at{" "}
+            <a href="https://build.nvidia.com/" target="_blank" rel="noreferrer" className="underline">
+              build.nvidia.com
+            </a>.
           </CardDescription>
         </div>
         <Button onClick={handleOpen} className="bg-emerald-600 hover:bg-emerald-700">
@@ -225,11 +230,23 @@ export default function AiKeysSettingsUI() {
 
               <div className="space-y-2">
                 <Label htmlFor="byok-model">Model</Label>
-                <Input id="byok-model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="e.g. gpt-4o-mini" disabled={saving} required />
+                <Input
+                  id="byok-model"
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder={provider === "nvidia-nim" ? "Model name from the NVIDIA NIM catalog" : "e.g. gpt-4o-mini"}
+                  disabled={saving}
+                  required
+                />
               </div>
 
               <div className="flex items-center gap-2">
-                <Button type="button" onClick={handleTestKey} disabled={testing || saving || !apiKey.trim()} className="flex-1">
+                <Button
+                  type="button"
+                  onClick={handleTestKey}
+                  disabled={testing || saving || !apiKey.trim() || !model.trim()}
+                  className="flex-1"
+                >
                   {testing ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <AlertCircle className="w-3 h-3" />}
                   Test this key
                 </Button>
