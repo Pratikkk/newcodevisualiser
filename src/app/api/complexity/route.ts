@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { getAiClient } from "@/lib/ai-client";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -65,8 +65,9 @@ Never invent behavior that is not in the provided data. If the static estimate m
       .filter(Boolean)
       .join("\n");
 
-    const zai = await ZAI.create();
-    const completion = await zai.chat.completions.create({
+    // --- BYOK: resolve the user's key (or fall back to the app's ZAI key) ---
+    const ai = await getAiClient(req);
+    const completion = await ai.chat.completions.create({
       messages: [
         { role: "assistant", content: systemPrompt },
         { role: "user", content: userContent },
@@ -78,7 +79,9 @@ Never invent behavior that is not in the provided data. If the static estimate m
     if (!explanation || !explanation.trim()) {
       return NextResponse.json({ error: "Empty response from AI" }, { status: 502 });
     }
-    return NextResponse.json({ explanation });
+    const res = NextResponse.json({ explanation, aiSource: ai.source, aiProvider: ai.provider });
+    if (ai.keyPrefix) res.headers.set("x-ai-key-prefix", ai.keyPrefix);
+    return res;
   } catch (err) {
     console.error("complexity explain error:", err);
     return NextResponse.json({ error: "Failed to generate explanation. Please try again." }, { status: 500 });
