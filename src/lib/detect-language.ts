@@ -94,15 +94,34 @@ const RULES: Record<Language, Rule[]> = {
     { re: /\.push\s*\(|\.shift\s*\(|\.slice\s*\(|\.join\s*\(/g, weight: 2 },
     { re: /`[^`]*\$\{/g, weight: 4 },
   ],
+  typescript: [
+    { re: /:\s*(string|number|boolean|any|void|null|undefined|unknown|never)\b/g, weight: 12 },
+    { re: /\binterface\s+\w+/g, weight: 12 },
+    { re: /\btype\s+\w+\s*=/g, weight: 10 },
+    { re: /\benum\s+\w+/g, weight: 10 },
+    { re: /\bas\s+\w+\b/g, weight: 6 },
+    { re: /<\w+>\s*\(/g, weight: 6 },
+    { re: /\breadonly\b/g, weight: 4 },
+    { re: /\b(public|private|protected)\s+\w+/g, weight: 4 },
+    { re: /:\s*\w+\[\]\b/g, weight: 5 },
+  ],
 };
 
 // Negative signals: their presence suppresses a language's score.
 const EXCLUDES: Partial<Record<Language, Rule[]>> = {
   java: [{ re: /#include|cout\s*<</g, weight: -50 }, { re: /\bpackage\s+main\b/g, weight: -50 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
-  javascript: [{ re: /#include|cout\s*<<|System\.out\.print/g, weight: -50 }, { re: /^\s*def\s+\w+/gm, weight: -15 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
+  javascript: [{ re: /#include|cout\s*<<|System\.out\.print/g, weight: -50 }, { re: /^\s*def\s+\w+/gm, weight: -15 }, { re: /:\s*(string|number|boolean|any|void|null|undefined|unknown|never)\b/g, weight: -20 }, { re: /\binterface\s+\w+|\benum\s+\w+|\btype\s+\w+\s*=/g, weight: -25 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
   python: [
     { re: /#include|cout\s*<<|System\.out\.print|fmt\.\w+|\bpackage\s+main\b/g, weight: -50 },
     { re: /\{[\s\S]*\}\s*;?\s*$/gm, weight: -2 },
+    { re: /:\s*(string|number|boolean|any|void|null|undefined|unknown|never)\b/g, weight: -20 },
+    { re: /\binterface\s+\w+|\benum\s+\w+|\btype\s+\w+\s*=/g, weight: -25 },
+    { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 },
+  ],
+  typescript: [
+    { re: /#include|cout\s*<<|System\.out\.print|fmt\.\w+|\bpackage\s+main\b/g, weight: -50 },
+    { re: /^\s*def\s+\w+/gm, weight: -20 },
+    { re: /\bputs\b|\bend\s*$/gm, weight: -15 },
     { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 },
   ],
   cpp: [{ re: /\bputs\b/g, weight: -10 }, { re: /\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bcreate\s+table\b|\bdelete\s+from\b/gi, weight: -60 }],
