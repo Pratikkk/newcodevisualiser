@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/lib/auth";
 import { getAiClient } from "@/lib/ai-client";
 
 export const runtime = "nodejs";
@@ -30,6 +32,9 @@ const LANGUAGES: Record<string, string> = {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getServerSession(authOptions);
+    const userId = (session as any)?.user?.id;
+
     const body = (await req.json()) as ComplexityBody;
     if (!body?.code || typeof body.code !== "string") {
       return NextResponse.json({ error: "Missing code" }, { status: 400 });
@@ -66,7 +71,7 @@ Never invent behavior that is not in the provided data. If the static estimate m
       .join("\n");
 
     // --- BYOK: resolve the user's key (or fall back to the app's ZAI key) ---
-    const ai = await getAiClient(req);
+    const ai = await getAiClient(req, userId);
     const completion = await ai.chat.completions.create({
       messages: [
         { role: "assistant", content: systemPrompt },
