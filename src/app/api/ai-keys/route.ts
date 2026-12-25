@@ -1,31 +1,24 @@
 // ---------------------------------------------------------------------------
 // /api/ai-keys — CRUD for user-supplied AI keys (BYOK).
-//
-// NOTE (auth): this file has no real authentication yet. It trusts the
-// x-byok-user-id request header to identify the user. Before deploying, swap
-// that for a next-auth session (next-auth is already a dependency):
-//
-//   import { getServerSession } from "next-auth";
-//   const session = await getServerSession({ req, res });
-//   const userId = session?.user.id;
-//   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-//
-// Until then, send x-byok-user-id in development only.
+// Authenticated via NextAuth session (getServerSession).
 // ---------------------------------------------------------------------------
 
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/lib/auth";
 import { upsertAiKey, listAiKeys, deleteAiKey, isValidProvider } from "@/lib/ai-key";
 
 export const runtime = "nodejs";
 
-function userIdFromRequest(req: NextRequest): string | null {
-  return req.headers.get("x-byok-user-id") || null;
+async function userIdFromSession(req: NextRequest): Promise<string | null> {
+  const session = await getServerSession(authOptions);
+  return (session as any)?.user?.id ?? null;
 }
 
 export async function GET(req: NextRequest) {
-  const userId = userIdFromRequest(req);
+  const userId = await userIdFromSession(req);
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized: provide x-byok-user-id" }, { status: 401 });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
     const keys = await listAiKeys(userId);
@@ -45,9 +38,9 @@ interface UpsertBody {
 }
 
 export async function POST(req: NextRequest) {
-  const userId = userIdFromRequest(req);
+  const userId = await userIdFromSession(req);
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized: provide x-byok-user-id" }, { status: 401 });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
     const body = (await req.json()) as UpsertBody;
@@ -73,9 +66,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const userId = userIdFromRequest(req);
+  const userId = await userIdFromSession(req);
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized: provide x-byok-user-id" }, { status: 401 });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
     const { searchParams } = new URL(req.url);
