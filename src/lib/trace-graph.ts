@@ -163,7 +163,7 @@ export function buildTraceFromRealRun(doc: RawTraceDoc, source: string): AiTrace
       excDepth = ev.depth;
       const node = getOrCreate(section, ev.line ?? 0, ev.msg ?? "error");
       const vars = [...(ev.vars ?? [])];
-      steps.push({ nodeId: node.id, desc: lineLabel(srcLines[ev.line - 1] ?? ev.msg ?? "error"), line: ev.line ?? 0, vars, output, error: ev.msg });
+      steps.push({ nodeId: node.id, desc: lineLabel(srcLines[(ev.line ?? 0) - 1] ?? ev.msg ?? "error"), line: ev.line ?? 0, vars, output, error: ev.msg });
       continue;
     }
 

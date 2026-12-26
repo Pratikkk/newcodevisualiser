@@ -85,13 +85,14 @@ async function sandbox(
   extraEnv?: NodeJS.ProcessEnv,
 ): Promise<RunResult> {
   const env: NodeJS.ProcessEnv = {
+    ...extraEnv,
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: tmp,
     TMPDIR: tmp,
     LANG: "C.UTF-8",
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONUNBUFFERED: "1",
-    ...extraEnv,
+    NODE_ENV: process.env.NODE_ENV ?? "development",
   };
   const inner = ulimit ? `ulimit ${ulimit}; exec ${script}` : script;
   return runCmd("timeout", ["--signal=TERM", `${Math.ceil(timeoutMs / 1000) - 1}s`, "bash", "-c", inner], {
@@ -273,7 +274,7 @@ export async function POST(req: NextRequest) {
         });
       }
       const run = await sandbox(tmp, "./main", 12_000, NATIVE_RUN_LIMITS);
-      return finishHybrid({ lang, code, runtimes, run });
+      return finishHybrid({ lang, code, runtimes, run, userId });
     }
 
     // ----------------------------------------------------- java: hybrid ---
@@ -305,7 +306,7 @@ export async function POST(req: NextRequest) {
           stderr: run.stderr,
         });
       }
-      return finishHybrid({ lang, code, runtimes, run });
+      return finishHybrid({ lang, code, runtimes, run, userId });
     }
 
     // ------------------------------------------------------ go: hybrid ---
@@ -334,6 +335,7 @@ export async function POST(req: NextRequest) {
           GOPATH: "/home/z/.cache/cv-gopath",
           GO111MODULE: "off",
           GOPROXY: "off",
+          NODE_ENV: process.env.NODE_ENV ?? "development",
           GOTOOLCHAIN: "local",
           ...(goRoot ? { GOROOT: goRoot } : {}),
         },
@@ -354,7 +356,7 @@ export async function POST(req: NextRequest) {
         });
       }
       const run = await sandbox(tmp, "./main", 12_000, "-t 10 -f 51200");
-      return finishHybrid({ lang, code, runtimes, run });
+      return finishHybrid({ lang, code, runtimes, run, userId });
     }
 
     // ------------------------------------------------ ruby: unavailable ---
@@ -388,18 +390,20 @@ async function finishHybrid({
   code,
   runtimes,
   run,
+  userId,
 }: {
   lang: string;
   code: string;
   runtimes: Runtimes;
   run: RunResult;
+  userId?: string;
 }) {
   const runtimeLabel =
     lang === "cpp"
       ? `g++ ${runtimes.cpp} (compiled + ran)`
       : lang === "go"
         ? `Go ${((runtimes.go ?? "").match(/go(\d+[\w.]*)/) ?? ["", runtimes.go ?? ""])[1] || runtimes.go} (compiled + ran)`
-        : `OpenJDK ${(runtimes.java.match(/(\d+[\d._]*)/) ?? [""])[0] || runtimes.java} (single-file mode)`;
+        : `OpenJDK ${((runtimes.java ?? "").match(/(\d+[\d._]*)/) ?? [""])[0] || runtimes.java} (single-file mode)`;
   const base = {
     mode: "hybrid",
     language: lang,

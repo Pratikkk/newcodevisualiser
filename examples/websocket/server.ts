@@ -1,3 +1,4 @@
+// @ts-nocheck — example uses socket.io, which is not a project dependency.
 import { createServer } from 'http'
 import { Server } from 'socket.io'
 

@@ -15,7 +15,7 @@
 //   completion.choices[0]?.message?.content
 // ---------------------------------------------------------------------------
 
-import ZAI from "z-ai-web-dev-sdk";
+import ZAI, { type CreateChatCompletionBody } from "z-ai-web-dev-sdk";
 import { decryptSecret, maskSecret } from "@/lib/encryption";
 import { db } from "@/lib/db";
 
@@ -109,7 +109,7 @@ class ZaiClient {
     const completion = await zai.chat.completions.create({
       messages: opts.messages,
       thinking: { type: "disabled" },
-    } as unknown as { messages: typeof opts.messages; thinking: { type: string } });
+    } as unknown as CreateChatCompletionBody);
     const content = completion.choices[0]?.message?.content ?? "";
     return { choices: [{ message: { role: "assistant", content } }] };
   }
@@ -180,8 +180,8 @@ async function resolveClientForUser(userId: string): Promise<ResolvedClient> {
       const provider = (key.provider ?? "custom").toLowerCase();
       const client = new OpenAiCompatibleClient({
         apiKey: plaintext,
-        baseUrl: key.baseUrl,
-        model: key.model,
+        baseUrl: key.baseUrl ? key.baseUrl : undefined,
+        model: key.model ? key.model : undefined,
       });
       // Record last-used (fire-and-forget, don't block the response).
       void db.aiKey.update({

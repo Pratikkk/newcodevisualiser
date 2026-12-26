@@ -540,7 +540,7 @@ function evalPred(
   if (pred.type === "or") return pred.parts.some((q) => evalPred(q, columns, row, resolver, aggEval));
   if (pred.type === "not") return !evalPred(pred.parts[0], columns, row, resolver, aggEval);
 
-  const left = resolveOperand(pred.left, columns, row, resolver, aggEval);
+  const left = resolveOperand((pred as Cmp).left, columns, row, resolver, aggEval) as SqlValue;
   switch (pred.type) {
     case "isnull": {
       const isNull = left === null;
@@ -560,8 +560,8 @@ function evalPred(
       return pred.negated ? !m : m;
     }
     case "cmp": {
-      if (pred.op === "truthy") return left !== null && left !== false && left !== 0;
-      const right = resolveOperand(pred.right!, columns, row, resolver, aggEval);
+      if (pred.op === "truthy") return left !== null && left !== 0;
+      const right = resolveOperand((pred as Cmp).right!, columns, row, resolver, aggEval) as SqlValue;
       if (left === null || right === null) return false; // SQL NULL semantics
       switch (pred.op) {
         case "=":
@@ -884,7 +884,7 @@ function parseInsert(p: Parser, db: SqlTable[], line: number, text: string): Sql
       if (!p.eatPunc(",")) break;
     }
     p.expectPunc(")");
-    const target = table.columns.map(() => null);
+    const target: SqlValue[] = table.columns.map(() => null);
     if (colIdxs) {
       if (colIdxs.length !== vals.length) {
         throw new SqlError(`${vals.length} values do not match ${colIdxs.length} columns`);
@@ -1293,7 +1293,7 @@ function parseSelect(p: Parser, db: SqlTable[], line: number, text: string): Sql
       outRows = outRows.filter((r, gi) =>
         evalPred(having, outColumns, r, undefined, (fn, arg) => {
           const rows = groupBy && rowKeys[gi]
-            ? bucketsLookup(rowKeys[gi]!) ?? []
+            ? bucketsLookup?.(rowKeys[gi]!) ?? []
             : matched.map((m) => m.row);
           return computeAgg(aggItem(fn, arg), rows);
         }),

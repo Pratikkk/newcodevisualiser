@@ -80,7 +80,7 @@ export function QuizPanel({ code, language, output, onComplete, onReview, onRevi
         baseUrl: baseUrl || null,
         model: model || null,
       });
-      setQuestions(questions);
+      setQuestions(questions as QuizQuestion[]);
       if (source === "fallback") {
         setError("No AI key configured — add one in Settings to use AI features.");
       }

@@ -320,7 +320,7 @@ function getRubyVM(): Promise<RubyVM> {
     vmPromise = (async () => {
       try {
         await loadScript(`${RUBY_DIST}browser.umd.js`);
-        const mod = (globalThis as Record<string, { DefaultRubyVM?: unknown }>)["ruby-wasm-wasi"];
+        const mod = (globalThis as unknown as Record<string, { DefaultRubyVM?: unknown; }>)["ruby-wasm-wasi"];
         if (typeof mod?.DefaultRubyVM !== "function") {
           throw new Error("ruby-wasm global missing after script load");
         }

@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   // GitHub Pages serves at https://pratikkk.github.io/newcodevisualiser/
   basePath: "/newcodevisualiser",
   assetPrefix: "/newcodevisualiser",
-  output: "standalone",
+  output: "export",
   trailingSlash: true,
   // Disable image optimization for static export (no image server)
   images: {

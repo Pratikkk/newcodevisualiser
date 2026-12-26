@@ -14,7 +14,7 @@ import {
   WasmUnavailableError as RubyWasmUnavailableError,
 } from "@/lib/runtime/ruby-wasm-runner";
 import { runTypeScript } from "@/lib/runtime/ts-runner";
-import { SAMPLES, LANGUAGES } from "@/lib/samples";
+import { SAMPLES, LANGUAGES, type Language } from "@/lib/samples";
 import { detectLanguage, confidenceLabel } from "@/lib/detect-language";
 import { makePrediction, PredictQuestion } from "@/lib/predict";
 import { buildShareUrl, decodeShare } from "@/lib/share";
@@ -767,12 +767,11 @@ export default function Home() {
         } else {
           // Pyodide could not load — fall back to AI simulation (client-side)
           setWasmStatus("WebAssembly runtime unavailable — using AI simulation…");
-          const { trace, source } = await runAiAnalyzeStatic(src, lang);
-          setResult(aiTraceToResult(trace));
+          const { trace } = await runAiAnalyzeStatic(src, lang);
+          setResult(aiTraceToResult(trace as AiTraceJson));
           setExecInfo({
             mode: "simulated",
             language: lang,
-            source,
             limitations: [
               "The Python WebAssembly runtime (Pyodide) could not be loaded.",
               "The trace below is AI-simulated and may deviate from exact Python semantics.",
@@ -791,12 +790,11 @@ export default function Home() {
             console.warn("Ruby WASM unavailable:", e.message);
             // no runtime anywhere (WASM blocked): AI simulation, client-side
             setWasmStatus("Using AI simulation for Ruby…");
-            const { trace, source } = await runAiAnalyzeStatic(src, lang);
-            setResult(aiTraceToResult(trace));
+            const { trace } = await runAiAnalyzeStatic(src, lang);
+            setResult(aiTraceToResult(trace as AiTraceJson));
             setExecInfo({
               mode: "simulated",
               language: lang,
-              source,
               limitations: [
                 "The ruby.wasm WebAssembly runtime could not be loaded.",
                 "The trace below is AI-simulated and may deviate from exact Ruby semantics — treat values and branch behavior as approximations.",
@@ -878,14 +876,14 @@ export default function Home() {
       const payload = decodeShare(hash.slice(2));
       if (payload?.c) {
         const lang =
-          typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
+          typeof payload.l === "string" && KNOWN_LANGS.has(payload.l as Language) ? payload.l : "javascript";
         pendingStepRef.current =
           typeof payload.st === "number" && Number.isFinite(payload.st) ? payload.st : null;
         pendingBreakpointsRef.current =
           Array.isArray(payload.bd) && payload.bd.length > 0
             ? payload.bd.filter((n) => typeof n === "number")
             : null;
-        setLanguage(lang);
+        setLanguage(lang as Language);
         setCode(payload.c);
         visualize(payload.c, lang);
         toast({
@@ -905,8 +903,8 @@ export default function Home() {
         const payload = JSON.parse(saved) as { l?: string; c?: string };
         if (payload.c && typeof payload.c === "string") {
           const lang =
-            typeof payload.l === "string" && KNOWN_LANGS.has(payload.l) ? payload.l : "javascript";
-          setLanguage(lang);
+            typeof payload.l === "string" && KNOWN_LANGS.has(payload.l as Language) ? payload.l : "javascript";
+          setLanguage(lang as Language);
           setCode(payload.c);
           // visualize the restored draft so the canvas matches the editor
           if (lang === "javascript" || lang === "sql") {
@@ -1417,7 +1415,7 @@ export default function Home() {
       getDailyChallenge(
         SAMPLES.map((s) => ({
           sampleId: s.id,
-          title: s.title,
+          title: s.name,
           language: s.language,
           code: s.code,
         })),
@@ -1483,7 +1481,7 @@ export default function Home() {
   const runRecordedRef = useRef<string | null>(null);
   useEffect(() => {
     if (analyzing || !result || steps.length === 0) return;
-    const key = `${vizCode}|${language}|${steps.length}|${result.steps.length}`;
+    const key = `${vizCode}|${language}|${steps.length}|${result?.steps?.length ?? 0}`;
     if (runRecordedRef.current === key) return;
     runRecordedRef.current = key;
     const stats: RunStats = {
@@ -3322,8 +3320,8 @@ export default function Home() {
                     stepDesc={currentStep?.desc}
                     stepIndex={stepIdx}
                     totalSteps={Math.max(steps.length - 1, 0)}
-                    nodeLabel={activeNodeId && flow?.nodes.get(activeNodeId)?.label}
-                    nodeKind={activeNodeId && flow?.nodes.get(activeNodeId)?.kind}
+                    nodeLabel={activeNodeId ? flow?.nodes.get(activeNodeId)?.label : undefined}
+                    nodeKind={activeNodeId ? flow?.nodes.get(activeNodeId)?.kind : undefined}
                     vars={currentStep?.vars ?? []}
                     output={outputsSoFar}
                   />

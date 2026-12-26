@@ -8,7 +8,7 @@
 import ZAI from "z-ai-web-dev-sdk";
 import JSON5 from "json5";
 import type { AiEdge, AiNode, AiStep, AiTraceJson } from "@/lib/ai-trace";
-import { ResolvedClient } from "@/lib/ai-client";
+import { ResolvedClient, type AiCompletionOpts } from "@/lib/ai-client";
 
 export const AI_LANGUAGES: Record<string, string> = {
   python: "Python",
@@ -569,10 +569,7 @@ async function createAiCompletion(
     const res = await client.chat.completions.create({
       messages,
       thinking: { type: "disabled" },
-    } as unknown as {
-      messages: { role: string; content: string }[];
-      thinking: { type: string };
-    });
+    } as unknown as AiCompletionOpts);
     return {
       choices: [{ message: { content: res.choices[0]?.message?.content ?? "" } }],
     };
@@ -581,10 +578,7 @@ async function createAiCompletion(
   const completion = await zai.chat.completions.create({
     messages,
     thinking: { type: "disabled" },
-  } as unknown as {
-    messages: { role: string; content: string }[];
-    thinking: { type: string };
-  });
+  } as unknown as AiCompletionOpts);
   return {
     choices: [{ message: { content: completion.choices[0]?.message?.content ?? "" } }],
   };

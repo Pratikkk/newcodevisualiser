@@ -41,6 +41,7 @@ function distractorsFor(correct: string, pool: Set<string>): string[] {
   for (const d of out) {
     if (d !== correct) pool.add(d);
   }
+  return out;
 }
 
 export function makePrediction(
@@ -97,7 +98,9 @@ export function makePrediction(
         pool.add(before === "__new__" ? "undefined" : before);
         const n = Number(correct);
         if (!Number.isNaN(n) && Number.isFinite(n)) {
-          pool.add(String(n + 1), String(n - 1), String(n * 2));
+          pool.add(String(n + 1));
+          pool.add(String(n - 1));
+          pool.add(String(n * 2));
         } else {
           pool.add("undefined");
         }

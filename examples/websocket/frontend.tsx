@@ -1,3 +1,4 @@
+// @ts-nocheck — example uses socket.io-client, which is not a project dependency.
 'use client';
 
 import { useEffect, useState } from 'react';

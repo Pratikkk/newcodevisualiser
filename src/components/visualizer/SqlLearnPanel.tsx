@@ -395,7 +395,7 @@ function Sandbox({ onLoad }: { onLoad: (code: string) => void }) {
         ok: true,
         msg: `Returned ${sel.resultRows.length} row${sel.resultRows.length === 1 ? "" : "s"}.`,
         rows: sel.resultRows,
-        cols: sel.columns,
+        cols: sel.resultColumns ?? [],
       });
     } else {
       setResult({ ok: true, msg: "Statement executed (no SELECT result to display)." });

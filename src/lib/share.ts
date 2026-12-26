@@ -14,6 +14,10 @@ export interface ShareState {
 export interface SharePayload extends ShareState {
   l?: string;
   c?: string;
+  /** step index the reader should land on */
+  st?: number;
+  /** breakpoint line numbers to restore */
+  bd?: number[];
 }
 
 function toBase64Url(bytes: Uint8Array): string {
